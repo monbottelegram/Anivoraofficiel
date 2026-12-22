@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env
+.env.*
+.manus-logs
+*.manus-starter-*
+__pycache__
+*.py[cod]
+.venv
+venv
+data
