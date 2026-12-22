@@ -4,6 +4,8 @@ Les valeurs suivantes sont déjà connues et peuvent être configurées :
 
 ## Service Bot Telegram
 
+Déployé depuis le dépôt séparé `monbottelegram/AnivoraBot`.
+
 ```env
 BOT_USERNAME=anivoraplusbot
 PRIVATE_CHANNEL_ID=-1004243638991

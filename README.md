@@ -1,9 +1,9 @@
 # ANIVORA — déploiement Railway
 
-ANIVORA est composé de deux services Railway indépendants :
+ANIVORA est composé de deux services Railway indépendants, hébergés dans deux dépôts GitHub distincts :
 
-1. **Mini App + API** : application React/Vite servie par Express.
-2. **Bot Telegram** : service Python qui indexe les publications du canal privé et synchronise le catalogue avec l'API.
+1. **Mini App + API** (ce dépôt `monbottelegram/Anivoraofficiel`) : application React/Vite servie par Express.
+2. **Bot Telegram** (dépôt séparé `monbottelegram/AnivoraBot`) : service Python qui indexe les publications du canal privé et synchronise le catalogue avec l'API. Le bot définit automatiquement son bouton de menu Telegram sur l'URL de la Mini App au démarrage.
 
 Manus OAuth et les fonctions serverless Vercel ne font pas partie de l'architecture de déploiement Railway.
 
@@ -25,7 +25,7 @@ L'API de santé est disponible sur `/api/health`.
 
 ## 2. Service Bot Telegram
 
-Créer un deuxième service Railway depuis le même dépôt et définir son **Root Directory** sur `/bot`. Le Dockerfile de ce dossier démarre `python bot.py`. Ajouter un volume monté sur `/app/data`.
+Créer un deuxième service Railway depuis le dépôt séparé `monbottelegram/AnivoraBot` (le code du bot n'est plus dans ce dépôt). Railway y détecte le Dockerfile, qui démarre `python bot.py`. Ajouter un volume monté sur `/app/data`.
 
 Variables :
 - `BOT_TOKEN` (à récupérer auprès de BotFather)
