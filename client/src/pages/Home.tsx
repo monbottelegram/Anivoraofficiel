@@ -81,7 +81,7 @@ type Anime = {
   accent: string;
 };
 
-type Screen = "home" | "catalog" | "favorites" | "anime" | "episode" | "profile" | "admin";
+type Screen = "home" | "catalog" | "publish" | "favorites" | "anime" | "episode" | "profile" | "admin";
 
 const FALLBACK_POSTER = "/fallback-poster.svg";
 const ANIVORA_LOGO = "/assets/anivora-logo-512.png";
@@ -248,6 +248,7 @@ export default function Home() {
       <main className="content-area">
         {screen === "home" && <HomeView items={catalog} onOpen={openAnime} onCatalog={() => setScreen("catalog")} />}
         {screen === "catalog" && <CatalogView query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} quality={quality} setQuality={setQuality} version={version} setVersion={setVersion} showFilters={showFilters} setShowFilters={setShowFilters} items={filtered} onOpen={openAnime} />}
+        {screen === "publish" && <PublishView items={catalog} onOpen={openAnime} onBack={goHome} />}
         {screen === "favorites" && <CollectionView title="Mes favoris" subtitle="Tes séries et films enregistrés." items={catalog.filter((item) => favoriteIds.includes(item.id))} onOpen={openAnime} empty="Ajoute un titre à tes favoris depuis sa fiche." />}
         {screen === "anime" && <AnimeView anime={selected} favorite={favoriteIds.includes(selected.id)} followed={followIds.includes(selected.id)} onFavorite={() => setFavoriteIds((ids) => ids.includes(selected.id) ? ids.filter((id) => id !== selected.id) : [...ids, selected.id])} onFollow={() => setFollowIds((ids) => ids.includes(selected.id) ? ids.filter((id) => id !== selected.id) : [...ids, selected.id])} onOpenEpisode={openEpisode} onBack={() => setScreen("catalog")} />}
         {screen === "episode" && selectedEpisode && <EpisodeView anime={selected} episode={selectedEpisode} onBack={() => setScreen("anime")} onTelegram={openTelegram} />}
@@ -258,6 +259,7 @@ export default function Home() {
       <nav className="bottom-nav" aria-label="Navigation principale">
         <NavButton icon={<HomeIcon size={19} />} label="Accueil" active={screen === "home"} onClick={goHome} />
         <NavButton icon={<LayoutGrid size={19} />} label="Catalogue" active={screen === "catalog" || screen === "anime" || screen === "episode"} onClick={() => setScreen("catalog")} />
+        <NavButton icon={<Send size={19} />} label="Publier" active={screen === "publish"} onClick={() => setScreen("publish")} />
         <NavButton icon={<Heart size={19} />} label="Favoris" active={screen === "favorites"} onClick={() => setScreen("favorites")} />
         <NavButton icon={<UserRound size={19} />} label="Profil" active={screen === "profile" || screen === "admin"} onClick={() => setScreen("profile")} />
       </nav>
@@ -301,6 +303,12 @@ function Poster({ item, catalog = false }: { item: Anime; catalog?: boolean }) {
 
 function CatalogView(props: { query: string; setQuery: (value: string) => void; filter: "Tous" | "Série" | "Film"; setFilter: (value: "Tous" | "Série" | "Film") => void; quality: string; setQuality: (value: string) => void; version: string; setVersion: (value: string) => void; showFilters: boolean; setShowFilters: (value: boolean) => void; items: Anime[]; onOpen: (anime: Anime) => void }) {
   return <section className="catalog-page"><div className="page-heading"><div><span className="eyebrow">Bibliothèque ANIVORA</span><h1>Explorer</h1></div><button className="filter-toggle" onClick={() => props.setShowFilters(!props.showFilters)}><SlidersHorizontal size={17} /> Filtres</button></div><div className="search-box"><Search size={18} /><input value={props.query} onChange={(event) => props.setQuery(event.target.value)} placeholder="Rechercher un animé ou un film" /><span className="search-hint">Titre</span></div><div className="filter-row">{["Tous", "Série", "Film"].map((item) => <button key={item} className={props.filter === item ? "selected" : ""} onClick={() => props.setFilter(item as "Tous" | "Série" | "Film")}>{item}</button>)}</div>{props.showFilters && <div className="advanced-filters"><label>Qualité<select value={props.quality} onChange={(event) => props.setQuality(event.target.value)}><option>Tous</option>{QUALITY_ORDER.map((item) => <option key={item}>{item}</option>)}</select></label><label>Version<select value={props.version} onChange={(event) => props.setVersion(event.target.value)}><option>Tous</option><option>VF</option><option>VOSTFR</option></select></label></div>}<div className="catalog-grid">{props.items.map((item) => <button className="catalog-card" key={item.id} onClick={() => props.onOpen(item)}><Poster item={item} catalog /><div className="catalog-meta"><strong>{item.title}</strong><span>{item.kind} · {item.seasons.length ? `${item.seasons.length} saison${item.seasons.length > 1 ? "s" : ""}` : "Données en attente"}</span><small>{item.episodes} épisode{item.episodes > 1 ? "s" : ""} disponible{item.episodes > 1 ? "s" : ""}</small></div></button>)}</div>{props.items.length === 0 && <div className="empty-state"><Search size={32} /><strong>Aucun titre trouvé</strong><span>Essaie un autre mot-clé ou retire un filtre.</span></div>}</section>;
+}
+
+function PublishView({ items, onOpen, onBack }: { items: Anime[]; onOpen: (anime: Anime) => void; onBack: () => void }) {
+  const [query, setQuery] = useState("");
+  const visible = items.filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
+  return <section className="catalog-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} /> Accueil</button><div className="page-heading"><div><span className="eyebrow">Partage communautaire</span><h1>Publier</h1></div><Send className="section-icon" /></div><div className="publish-intro"><strong>Partage un anime disponible sur ANIVORA</strong><p>Choisis un titre dans le catalogue. Le Bot Telegram vérifiera ensuite ton canal et les droits de publication avant de préparer le partage.</p></div><div className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un anime à publier" /><span className="search-hint">Titre</span></div><div className="catalog-grid">{visible.map((item) => <button className="catalog-card" key={item.id} onClick={() => onOpen(item)}><Poster item={item} catalog /><div className="catalog-meta"><strong>{item.title}</strong><span>{item.kind}</span><small>{item.episodes} épisode{item.episodes > 1 ? "s" : ""} disponible{item.episodes > 1 ? "s" : ""}</small></div></button>)}</div>{visible.length === 0 && <div className="empty-state"><Search size={32} /><strong>Aucun titre trouvé</strong><span>Le titre demandé n'est pas encore disponible dans le catalogue.</span></div>}</section>;
 }
 
 function CollectionView({ title, subtitle, items, onOpen, empty }: { title: string; subtitle: string; items: Anime[]; onOpen: (anime: Anime) => void; empty: string }) {

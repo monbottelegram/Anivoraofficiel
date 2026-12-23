@@ -45,7 +45,7 @@ button:disabled { cursor: not-allowed; opacity: .46; }
 .rail-empty { padding: 18px; border: 1px dashed #b9dff3; border-radius: 14px; color: #55718e; font-size: 13px; background: rgba(255,255,255,.6); }
 .progress-bar { height: 4px; position: absolute; left: 9px; right: 9px; bottom: 9px; border-radius: 99px; overflow: hidden; background: rgba(255,255,255,.58); }
 .progress-bar i { display: block; height: 100%; border-radius: 99px; background: #0879f5; }
-.bottom-nav { position: fixed; z-index: 30; bottom: 14px; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(4, 1fr); width: min(93vw, 570px); padding: 8px; border: 1px solid #cde5f5; border-radius: 20px; background: rgba(255,255,255,.92); box-shadow: 0 16px 42px rgba(23,43,70,.16); backdrop-filter: blur(18px); }
+.bottom-nav { position: fixed; z-index: 30; bottom: 14px; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(5, 1fr); width: min(96vw, 620px); padding: 8px; border: 1px solid #cde5f5; border-radius: 20px; background: rgba(255,255,255,.92); box-shadow: 0 16px 42px rgba(23,43,70,.16); backdrop-filter: blur(18px); }
 .nav-item { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 9px 3px; border-radius: 14px; background: transparent; color: #6a849d; font-size: 11px; font-weight: 700; }
 .nav-item.active { background: #eaf6ff; color: #0879f5; }
 .catalog-page, .detail-page, .player-page, .profile-page { padding-top: 8px; }
@@ -151,5 +151,8 @@ button:disabled { cursor: not-allowed; opacity: .46; }
 .admin-poster-panel h2 { margin: 7px 0 4px; font-size: 17px; color: #172b46; }
 .admin-poster-panel p { margin: 0; color: #55718e; font-size: 12px; line-height: 1.5; }
 .admin-status { color: #0879f5; font-size: 12px; font-weight: 800; }
+.publish-intro { padding: 16px; margin: 16px 0; border: 1px solid #cde5f5; border-radius: 16px; background: linear-gradient(135deg, #eef8ff, #fff); }
+.publish-intro strong { display: block; color: #172b46; font-size: 15px; }
+.publish-intro p { margin: 7px 0 0; color: #55718e; font-size: 12px; line-height: 1.55; }
 @media (min-width: 680px) { .content-area { padding: 30px 30px 48px; } .catalog-grid { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 27px 18px; } .hero-card { min-height: 370px; } .poster-card { flex-basis: 180px; } .poster-image { height: 255px; } }
 @media (max-width: 520px) { .hero-logo { width: 110px; height: 110px; right: 5%; top: 9%; opacity: .78; } .hero-copy { max-width: 255px; } .episode-filters { grid-template-columns: 1fr; } .version-selector { text-align: left; } .version-selector .chip-row { justify-content: flex-start; } }
