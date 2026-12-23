@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Film,
   Heart,
   Home as HomeIcon,
@@ -13,6 +14,7 @@ import {
   LayoutGrid,
   Play,
   Search,
+  Share2,
   Send,
   RefreshCw,
   Server,
@@ -38,7 +40,7 @@ declare global {
         expand: () => void;
         initData?: string;
         openTelegramLink?: (url: string) => void;
-        initDataUnsafe?: { user?: TelegramUser };
+        initDataUnsafe?: { user?: TelegramUser; start_param?: string };
       };
     };
   }
@@ -79,6 +81,16 @@ type Anime = {
   progress?: number;
   badge?: string;
   accent: string;
+};
+
+type PublishChannel = {
+  chatId: number;
+  title: string;
+  username?: string;
+  connected: boolean;
+  canPostMessages: boolean;
+  canEditMessages: boolean;
+  canDeleteMessages: boolean;
 };
 
 type Screen = "home" | "catalog" | "publish" | "favorites" | "anime" | "episode" | "profile" | "admin";
@@ -186,17 +198,31 @@ export default function Home() {
     telegramReady();
     setTelegramUser(window.Telegram?.WebApp?.initDataUnsafe?.user ?? null);
     const initData = window.Telegram?.WebApp?.initData;
+    const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param || "";
     if (initData) {
       fetch("/api/admin/status", { headers: { "x-telegram-init-data": initData } })
         .then((response) => response.ok ? response.json() : Promise.reject(new Error("not-admin")))
         .then((payload) => setIsAdmin(payload.isAdmin === true))
         .catch(() => setIsAdmin(false));
+      if (/^iv_\d+_[a-zA-Z0-9_-]{1,32}$/.test(startParam)) {
+        fetch("/api/publish/referrals", { method: "POST", headers: { "x-telegram-init-data": initData } }).catch(() => undefined);
+      }
     }
+    let deepLinkHandled = false;
     const loadCatalog = () => fetch("/api/catalog")
       .then((response) => response.ok ? response.json() : Promise.reject(new Error("catalog")))
       .then((payload) => {
         if (!Array.isArray(payload.items) || payload.items.length === 0) return;
-        setCatalog(payload.items.map((item: Partial<Anime>, index: number) => normaliseAnime(item, index)));
+        const items: Anime[] = payload.items.map((item: Partial<Anime>, index: number) => normaliseAnime(item, index));
+        setCatalog(items);
+        if (!deepLinkHandled && startParam && !startParam.startsWith("iv_")) {
+          const target = items.find((item) => item.id === startParam);
+          if (target) {
+            setSelected(target);
+            setScreen("anime");
+          }
+          deepLinkHandled = true;
+        }
       })
       .catch(() => undefined);
     loadCatalog();
@@ -248,7 +274,7 @@ export default function Home() {
       <main className="content-area">
         {screen === "home" && <HomeView items={catalog} onOpen={openAnime} onCatalog={() => setScreen("catalog")} />}
         {screen === "catalog" && <CatalogView query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} quality={quality} setQuality={setQuality} version={version} setVersion={setVersion} showFilters={showFilters} setShowFilters={setShowFilters} items={filtered} onOpen={openAnime} />}
-        {screen === "publish" && <PublishView items={catalog} onOpen={openAnime} onBack={goHome} />}
+        {screen === "publish" && <PublishView items={catalog} onBack={goHome} onTelegram={openTelegram} />}
         {screen === "favorites" && <CollectionView title="Mes favoris" subtitle="Tes séries et films enregistrés." items={catalog.filter((item) => favoriteIds.includes(item.id))} onOpen={openAnime} empty="Ajoute un titre à tes favoris depuis sa fiche." />}
         {screen === "anime" && <AnimeView anime={selected} favorite={favoriteIds.includes(selected.id)} followed={followIds.includes(selected.id)} onFavorite={() => setFavoriteIds((ids) => ids.includes(selected.id) ? ids.filter((id) => id !== selected.id) : [...ids, selected.id])} onFollow={() => setFollowIds((ids) => ids.includes(selected.id) ? ids.filter((id) => id !== selected.id) : [...ids, selected.id])} onOpenEpisode={openEpisode} onBack={() => setScreen("catalog")} />}
         {screen === "episode" && selectedEpisode && <EpisodeView anime={selected} episode={selectedEpisode} onBack={() => setScreen("anime")} onTelegram={openTelegram} />}
@@ -305,10 +331,133 @@ function CatalogView(props: { query: string; setQuery: (value: string) => void; 
   return <section className="catalog-page"><div className="page-heading"><div><span className="eyebrow">Bibliothèque ANIVORA</span><h1>Explorer</h1></div><button className="filter-toggle" onClick={() => props.setShowFilters(!props.showFilters)}><SlidersHorizontal size={17} /> Filtres</button></div><div className="search-box"><Search size={18} /><input value={props.query} onChange={(event) => props.setQuery(event.target.value)} placeholder="Rechercher un animé ou un film" /><span className="search-hint">Titre</span></div><div className="filter-row">{["Tous", "Série", "Film"].map((item) => <button key={item} className={props.filter === item ? "selected" : ""} onClick={() => props.setFilter(item as "Tous" | "Série" | "Film")}>{item}</button>)}</div>{props.showFilters && <div className="advanced-filters"><label>Qualité<select value={props.quality} onChange={(event) => props.setQuality(event.target.value)}><option>Tous</option>{QUALITY_ORDER.map((item) => <option key={item}>{item}</option>)}</select></label><label>Version<select value={props.version} onChange={(event) => props.setVersion(event.target.value)}><option>Tous</option><option>VF</option><option>VOSTFR</option></select></label></div>}<div className="catalog-grid">{props.items.map((item) => <button className="catalog-card" key={item.id} onClick={() => props.onOpen(item)}><Poster item={item} catalog /><div className="catalog-meta"><strong>{item.title}</strong><span>{item.kind} · {item.seasons.length ? `${item.seasons.length} saison${item.seasons.length > 1 ? "s" : ""}` : "Données en attente"}</span><small>{item.episodes} épisode{item.episodes > 1 ? "s" : ""} disponible{item.episodes > 1 ? "s" : ""}</small></div></button>)}</div>{props.items.length === 0 && <div className="empty-state"><Search size={32} /><strong>Aucun titre trouvé</strong><span>Essaie un autre mot-clé ou retire un filtre.</span></div>}</section>;
 }
 
-function PublishView({ items, onOpen, onBack }: { items: Anime[]; onOpen: (anime: Anime) => void; onBack: () => void }) {
+function PublishView({ items, onBack, onTelegram }: { items: Anime[]; onBack: () => void; onTelegram: (url?: string | null) => void }) {
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<Anime | null>(null);
+  const [botUsername, setBotUsername] = useState("");
+  const [channels, setChannels] = useState<PublishChannel[]>([]);
+  const [channelsError, setChannelsError] = useState("");
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [referralCount, setReferralCount] = useState(0);
+  const [referralRequired, setReferralRequired] = useState(3);
+  const [inviteUrl, setInviteUrl] = useState("");
+  const [shareStatus, setShareStatus] = useState("");
+  const [publishStatus, setPublishStatus] = useState("");
+  const [publishJobStatus, setPublishJobStatus] = useState("");
+  const [requestingPublish, setRequestingPublish] = useState(false);
+  useEffect(() => {
+    fetch("/api/publish/config")
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error("config")))
+      .then((payload) => setBotUsername(typeof payload.botUsername === "string" ? payload.botUsername.replace(/^@/, "") : ""))
+      .catch(() => setBotUsername(""));
+  }, []);
+
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    const loadChannels = async () => {
+      const initData = window.Telegram?.WebApp?.initData;
+      if (!initData) {
+        setChannelsError("Ouvre ANIVORA depuis Telegram pour afficher tes canaux connectés.");
+        return;
+      }
+      try {
+        const referralResponse = await fetch(`/api/publish/referrals?animeId=${encodeURIComponent(selected.id)}`, { headers: { "x-telegram-init-data": initData } });
+        if (referralResponse.ok) {
+          const referralPayload = await referralResponse.json();
+          if (active) {
+            setReferralCount(Number(referralPayload.count) || 0);
+            setReferralRequired(Number(referralPayload.required) || 3);
+            setInviteUrl(typeof referralPayload.inviteUrl === "string" ? referralPayload.inviteUrl : "");
+          }
+        }
+      } catch {
+        if (active) setShareStatus("Impossible de charger le lien d’invitation.");
+      }
+      setLoadingChannels(true);
+      try {
+        const response = await fetch("/api/publish/channels", { headers: { "x-telegram-init-data": initData } });
+        if (!response.ok) throw new Error(response.status === 401 ? "Session Telegram expirée. Ferme puis rouvre la Mini App." : "Impossible de charger les canaux.");
+        const payload = await response.json();
+        if (active) {
+          setChannels(Array.isArray(payload.channels) ? payload.channels : []);
+          setChannelsError("");
+        }
+      } catch (error) {
+        if (active) setChannelsError(error instanceof Error ? error.message : "Impossible de charger les canaux.");
+      } finally {
+        if (active) setLoadingChannels(false);
+      }
+      try {
+        const response = await fetch("/api/publish/jobs", { headers: { "x-telegram-init-data": initData } });
+        if (!response.ok) return;
+        const payload = await response.json();
+        const latest = (Array.isArray(payload.jobs) ? payload.jobs : []).find((job: { animeId: string }) => job.animeId === selected.id);
+        if (active && latest) {
+          const messages: Record<string, string> = { pending: "Demande en attente de traitement par le bot…", processing: "Publication en cours dans ton canal…", done: "Publication terminée dans ton canal.", failed: "La publication a échoué. Vérifie que le bot est toujours administrateur et réessaie." };
+          setPublishJobStatus(messages[latest.status] || "");
+        }
+      } catch {
+        // L’actualisation du statut ne doit pas interrompre l’affichage des canaux.
+      }
+    };
+    const initData = window.Telegram?.WebApp?.initData;
+    if (initData) {
+      fetch("/api/publish/referrals", { method: "POST", headers: { "x-telegram-init-data": initData } }).finally(loadChannels);
+    } else {
+      loadChannels();
+    }
+    const timer = window.setInterval(loadChannels, 7000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selected?.id]);
+
   const visible = items.filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
-  return <section className="catalog-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} /> Accueil</button><div className="page-heading"><div><span className="eyebrow">Partage communautaire</span><h1>Publier</h1></div><Send className="section-icon" /></div><div className="publish-intro"><strong>Partage un anime disponible sur ANIVORA</strong><p>Choisis un titre dans le catalogue. Le Bot Telegram vérifiera ensuite ton canal et les droits de publication avant de préparer le partage.</p></div><div className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un anime à publier" /><span className="search-hint">Titre</span></div><div className="catalog-grid">{visible.map((item) => <button className="catalog-card" key={item.id} onClick={() => onOpen(item)}><Poster item={item} catalog /><div className="catalog-meta"><strong>{item.title}</strong><span>{item.kind}</span><small>{item.episodes} épisode{item.episodes > 1 ? "s" : ""} disponible{item.episodes > 1 ? "s" : ""}</small></div></button>)}</div>{visible.length === 0 && <div className="empty-state"><Search size={32} /><strong>Aucun titre trouvé</strong><span>Le titre demandé n'est pas encore disponible dans le catalogue.</span></div>}</section>;
+  const connectUrl = botUsername
+    ? `https://t.me/${encodeURIComponent(botUsername)}?startchannel&admin=post_messages+edit_messages+delete_messages`
+    : null;
+  const copyInviteLink = async () => {
+    if (!inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setShareStatus("Lien copié.");
+    } catch {
+      setShareStatus("La copie automatique a échoué. Utilise le bouton Partager.");
+    }
+  };
+  const shareInviteLink = () => {
+    if (!inviteUrl) return;
+    const text = `Rejoins ANIVORA pour découvrir ${selected?.title || "cet animé"} !`;
+    onTelegram(`https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(text)}`);
+  };
+  const requestPublish = async (channelId: number) => {
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData || !selected) {
+      setPublishStatus("Ouvre ANIVORA depuis Telegram pour demander une publication.");
+      return;
+    }
+    setRequestingPublish(true);
+    setPublishStatus("");
+    try {
+      const response = await fetch("/api/publish/request", { method: "POST", headers: { "content-type": "application/json", "x-telegram-init-data": initData }, body: JSON.stringify({ animeId: selected.id, channelId }) });
+      const payload = await response.json();
+      if (!response.ok) {
+        setPublishStatus(payload.referralCount !== undefined ? `Il te faut encore ${Math.max(0, (payload.required || 3) - payload.referralCount)} invitation(s) unique(s) pour publier.` : payload.error || "La demande de publication a été refusée.");
+        return;
+      }
+      setPublishJobStatus("Demande en attente de traitement par le bot…");
+      setPublishStatus("Demande enregistrée. Le bot va publier le contenu dans ton canal.");
+    } catch {
+      setPublishStatus("Impossible d’envoyer la demande. Vérifie ta connexion et réessaie.");
+    } finally {
+      setRequestingPublish(false);
+    }
+  };
+
+  if (selected) {
+    return <section className="catalog-page"><button className="back-link" onClick={() => setSelected(null)}><ChevronLeft size={17} /> Liste des animés</button><div className="page-heading"><div><span className="eyebrow">Partage communautaire</span><h1>Publier</h1></div><Send className="section-icon" /></div><div className="publish-selected"><Poster item={selected} catalog /><div><span className="eyebrow">{selected.kind}</span><h2>{selected.title}</h2><p>{selected.subtitle || "Synopsis indisponible"}</p><span className="muted">{selected.episodes} épisode{selected.episodes > 1 ? "s" : ""} disponible{selected.episodes > 1 ? "s" : ""}</span></div></div><div className="publish-intro"><strong>Connecte ton canal Telegram</strong><p>Ajoute le bot comme administrateur et accorde-lui les droits de publier, modifier et supprimer des messages. Telegram te demandera de choisir le canal. La liste ci-dessous se met à jour lorsque le bot reçoit la confirmation de Telegram.</p></div><button className="primary-button wide-button" disabled={!connectUrl} onClick={() => onTelegram(connectUrl)}><Send size={17} /> Connecter un nouveau canal</button>{!connectUrl && <p className="publish-status">La configuration du bot est indisponible. Renseigne TELEGRAM_BOT_USERNAME dans les variables du service Mini App.</p>}<div className="connected-channels"><div className="section-heading"><h2>Mes canaux</h2><span className="muted">{loadingChannels ? "Actualisation…" : `${channels.length} connecté${channels.length === 1 ? "" : "s"}`}</span></div>{channelsError && <p className="publish-status">{channelsError}</p>}{!channelsError && channels.length === 0 && <p className="publish-status">Aucun canal détecté pour le moment. Après l’ajout du bot, reviens ici : les droits seront vérifiés automatiquement.</p>}{channels.map((channel) => { const ready = channel.connected && channel.canPostMessages && channel.canEditMessages && channel.canDeleteMessages; return <div className="connected-channel" key={channel.chatId}><div><strong>{channel.title}</strong>{channel.username && <small>@{channel.username}</small>}<small>{channel.canPostMessages ? "✓ Publier" : "✗ Publier"} · {channel.canEditMessages ? "✓ Modifier" : "✗ Modifier"} · {channel.canDeleteMessages ? "✓ Supprimer" : "✗ Supprimer"}</small></div><span className={ready ? "channel-ready" : "channel-needs-rights"}>{ready ? "Prêt" : "Droits à corriger"}</span>{ready && <button className="filter-toggle" disabled={requestingPublish || referralCount < referralRequired} onClick={() => requestPublish(channel.chatId)}>{requestingPublish ? "Envoi…" : "Publier dans ce canal"}</button>}</div>; })}</div><div className="invite-panel"><div><span className="eyebrow">Accès publication</span><strong>{referralCount} / {referralRequired} invitations</strong><p>Chaque personne compte une seule fois pour cet animé lorsqu’elle ouvre le bot via ton lien personnel.</p></div><div className="invite-actions"><button className="filter-toggle" disabled={!inviteUrl} onClick={copyInviteLink}><Copy size={15} /> Copier</button><button className="primary-button" disabled={!inviteUrl} onClick={shareInviteLink}><Share2 size={15} /> Partager</button></div>{shareStatus && <small className="admin-status">{shareStatus}</small>}</div>{publishStatus && <p className="publish-status">{publishStatus}</p>}{publishJobStatus && <p className="publish-status">{publishJobStatus}</p>}</section>;
+  }
+
+  return <section className="catalog-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} /> Accueil</button><div className="page-heading"><div><span className="eyebrow">Partage communautaire</span><h1>Publier</h1></div><Send className="section-icon" /></div><div className="publish-intro"><strong>Partage un anime disponible sur ANIVORA</strong><p>Choisis un titre dans le catalogue, puis ajoute le bot au canal où tu souhaites le partager.</p></div><div className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher un anime à publier" /><span className="search-hint">Titre</span></div><div className="catalog-grid">{visible.map((item) => <button className="catalog-card" key={item.id} onClick={() => setSelected(item)}><Poster item={item} catalog /><div className="catalog-meta"><strong>{item.title}</strong><span>{item.kind}</span><small>{item.episodes} épisode{item.episodes > 1 ? "s" : ""} disponible{item.episodes > 1 ? "s" : ""}</small></div></button>)}</div>{visible.length === 0 && <div className="empty-state"><Search size={32} /><strong>Aucun titre trouvé</strong><span>Le titre demandé n'est pas encore disponible dans le catalogue.</span></div>}</section>;
 }
 
 function CollectionView({ title, subtitle, items, onOpen, empty }: { title: string; subtitle: string; items: Anime[]; onOpen: (anime: Anime) => void; empty: string }) {

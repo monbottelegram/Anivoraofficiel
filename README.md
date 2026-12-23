@@ -17,9 +17,12 @@ Variables :
 - `NODE_ENV=production`
 - `PORT` : fourni automatiquement par Railway.
 - `TELEGRAM_BOT_TOKEN` : token du bot, utilisé pour valider Telegram WebApp initData et récupérer les affiches.
+- `TELEGRAM_BOT_USERNAME` : pseudo public du bot sans `@`, utilisé par le parcours Publier pour ouvrir l’ajout au canal avec les droits demandés.
+- `TELEGRAM_MINI_APP_SHORT_NAME` : nom court de la Mini App configuré dans BotFather; permet aux liens d’invitation d’ouvrir directement cette Mini App.
 - `TELEGRAM_ADMIN_IDS` : identifiants Telegram des administrateurs, séparés par des virgules.
 - `TELEGRAM_SYNC_SECRET` : secret partagé avec le service Bot.
 - `CATALOG_STORE_PATH=/app/data/catalog.json`
+- `PUBLISH_CHANNELS_PATH=/app/data/publish_channels.json` : stockage persistant des canaux, parrainages et demandes de publication. Le volume `/app/data` doit rester attaché au service.
 
 L'API de santé est disponible sur `/api/health`.
 
@@ -34,6 +37,7 @@ Variables :
 - `ADMIN_IDS=6885161109`
 - `SOURCE_CHANNEL_IDS` (facultatif, IDs séparés par des virgules)
 - `MINI_APP_URL` (domaine public du service Mini App)
+- `TELEGRAM_MINI_APP_SHORT_NAME=Anivora` (nom court configuré dans BotFather, pour les liens directs vers un anime)
 - `MINI_APP_SYNC_URL` (domaine Mini App suivi de `/api/catalog/sync`)
 - `MINI_APP_SYNC_SECRET` (identique à `TELEGRAM_SYNC_SECRET`)
 - `DEEP_LINK_SECRET` (secret aléatoire long ; les liens signés restent valides sans expiration horaire)
@@ -50,5 +54,6 @@ Ajouter le bot comme administrateur du canal source avec les droits nécessaires
 - Bot : vérifier les logs `ANIVORA Bot démarré`.
 - Publier une publication de test reconnue par le parseur dans le canal privé.
 - Vérifier l'indexation, la synchronisation du catalogue, puis l'envoi du média via le lien d'épisode.
+- Depuis la Mini App, ouvrir **Publier**, connecter un canal de test et vérifier que les trois droits du bot s’affichent après la mise à jour Telegram.
 
 Les deux services utilisent des volumes distincts : `catalog.json` côté Mini App et SQLite côté Bot. Ne jamais committer les tokens Telegram, secrets ou fichiers `.env`.

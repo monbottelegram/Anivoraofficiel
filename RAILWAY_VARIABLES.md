@@ -8,6 +8,7 @@ Déployé depuis le dépôt séparé `monbottelegram/AnivoraBot`.
 
 ```env
 BOT_USERNAME=anivoraplusbot
+TELEGRAM_MINI_APP_SHORT_NAME=Anivora
 PRIVATE_CHANNEL_ID=-1004243638991
 ADMIN_IDS=6885161109
 DATABASE_PATH=/app/data/anivora.sqlite3
@@ -27,9 +28,14 @@ Il reste à renseigner manuellement les secrets et URL :
 ```env
 NODE_ENV=production
 TELEGRAM_BOT_TOKEN=<même token que BOT_TOKEN>
+TELEGRAM_BOT_USERNAME=anivoraplusbot
+TELEGRAM_MINI_APP_SHORT_NAME=Anivora
 TELEGRAM_ADMIN_IDS=6885161109
 TELEGRAM_SYNC_SECRET=<même valeur que MINI_APP_SYNC_SECRET>
 CATALOG_STORE_PATH=/app/data/catalog.json
+PUBLISH_CHANNELS_PATH=/app/data/publish_channels.json
 ```
+
+Monter `/app/data` sur un volume persistant dans les deux services : la Mini App y conserve les canaux, parrainages et demandes de publication, tandis que le Bot y conserve SQLite.
 
 Ne publie jamais les valeurs secrètes dans GitHub, dans un ticket ou dans une capture d'écran.

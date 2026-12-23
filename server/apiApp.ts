@@ -6,6 +6,7 @@ import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
 import { findCatalogItem, getCatalog, getCatalogStatus, replaceCatalog, replacePoster } from "./catalog";
+import { claimPublishJobs, createPublishJob, finishPublishJob, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, recordPublishReferral, upsertPublishChannel } from "./publishStore";
 
 function adminIds() {
   return new Set(
@@ -36,7 +37,7 @@ function telegramUserFromInitData(initData: string | undefined) {
     if (receivedHash.length !== calculatedHash.length || !crypto.timingSafeEqual(Buffer.from(receivedHash), Buffer.from(calculatedHash))) return null;
 
     const user = JSON.parse(params.get("user") || "null") as { id?: number; first_name?: string; username?: string } | null;
-    return user?.id ? user : null;
+    return user?.id ? { ...user, startParam: params.get("start_param") || "" } : null;
   } catch {
     return null;
   }
@@ -45,6 +46,10 @@ function telegramUserFromInitData(initData: string | undefined) {
 function authenticatedAdmin(req: express.Request) {
   const user = telegramUserFromInitData(req.header("x-telegram-init-data"));
   return user && adminIds().has(String(user.id)) ? user : null;
+}
+
+function authenticatedTelegramUser(req: express.Request) {
+  return telegramUserFromInitData(req.header("x-telegram-init-data"));
 }
 
 /** API routes mounted under /api by the Railway Express server. */
@@ -62,6 +67,127 @@ export function createApiApp(): Express {
   app.get("/catalog", (_req, res) => {
     res.set("Cache-Control", "no-store");
     return res.json({ items: getCatalog(), source: "telegram" });
+  });
+
+  app.get("/publish/config", (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    return res.json({ botUsername: (process.env.TELEGRAM_BOT_USERNAME || "").trim().replace(/^@/, "") });
+  });
+
+  app.get("/publish/referrals", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    const animeId = String(req.query.animeId || "");
+    if (!findCatalogItem(animeId)) return res.status(404).json({ error: "Anime not found" });
+    const botUsername = (process.env.TELEGRAM_BOT_USERNAME || "").trim().replace(/^@/, "");
+    const miniAppShortName = (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "").trim().replace(/^\/+/, "");
+    const startParam = `iv_${user.id}_${animeId}`;
+    res.set("Cache-Control", "no-store");
+    return res.json({
+      count: getPublishReferralCount(user.id!, animeId),
+      required: 3,
+      inviteUrl: botUsername
+        ? miniAppShortName
+          ? `https://t.me/${botUsername}/${encodeURIComponent(miniAppShortName)}?startapp=${encodeURIComponent(startParam)}`
+          : `https://t.me/${botUsername}?start=${encodeURIComponent(startParam)}`
+        : null,
+    });
+  });
+
+  app.post("/publish/referrals", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    const match = /^iv_(\d+)_([a-zA-Z0-9_-]{1,32})$/.exec(user.startParam || "");
+    if (!match || !findCatalogItem(match[2])) return res.json({ recorded: false });
+    const ownerUserId = Number(match[1]);
+    const recorded = Number.isSafeInteger(ownerUserId) && ownerUserId > 0
+      ? recordPublishReferral(ownerUserId, match[2], user.id!)
+      : false;
+    return res.json({ recorded });
+  });
+
+  app.post("/publish/referral-sync", (req, res) => {
+    const expected = process.env.TELEGRAM_SYNC_SECRET;
+    if (!expected || req.header("x-anivora-sync-secret") !== expected) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    const { ownerUserId, invitedUserId, animeId } = req.body || {};
+    if (!Number.isSafeInteger(ownerUserId) || ownerUserId <= 0 || !Number.isSafeInteger(invitedUserId) || invitedUserId <= 0 ||
+        typeof animeId !== "string" || !/^[a-zA-Z0-9_-]{1,32}$/.test(animeId) || !findCatalogItem(animeId)) {
+      return res.status(400).json({ error: "Invalid referral" });
+    }
+    const recorded = recordPublishReferral(ownerUserId, animeId, invitedUserId);
+    return res.json({ ok: true, recorded, count: getPublishReferralCount(ownerUserId, animeId) });
+  });
+
+  app.get("/publish/channels", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    res.set("Cache-Control", "no-store");
+    return res.json({ channels: getPublishChannelsForUser(user.id!) });
+  });
+
+  app.post("/publish/request", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    const animeId = String(req.body?.animeId || "");
+    const targetChatId = Number(req.body?.channelId);
+    const anime = findCatalogItem(animeId);
+    if (!anime || anime.episodes < 1 || !Number.isSafeInteger(targetChatId)) return res.status(400).json({ error: "Invalid anime or channel" });
+    const channel = getPublishChannelsForUser(user.id!).find((entry) => entry.chatId === targetChatId);
+    if (!channel || !channel.connected) return res.status(403).json({ error: "Channel is not connected to this Telegram user" });
+    if (!channel.canPostMessages || !channel.canEditMessages || !channel.canDeleteMessages) return res.status(403).json({ error: "Bot is missing required channel permissions" });
+    const referralCount = getPublishReferralCount(user.id!, animeId);
+    if (referralCount < 3) return res.status(403).json({ error: "Three unique invitations are required", referralCount, required: 3 });
+    const job = createPublishJob(user.id!, animeId, targetChatId);
+    res.set("Cache-Control", "no-store");
+    return res.status(202).json({ job: { id: job.id, status: job.status, createdAt: job.createdAt } });
+  });
+
+  app.get("/publish/jobs", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    res.set("Cache-Control", "no-store");
+    return res.json({ jobs: getPublishJobsForUser(user.id!) });
+  });
+
+  app.post("/publish/queue/claim", (req, res) => {
+    const expected = process.env.TELEGRAM_SYNC_SECRET;
+    if (!expected || req.header("x-anivora-sync-secret") !== expected) return res.status(401).json({ error: "Unauthorized" });
+    return res.json({ jobs: claimPublishJobs(3) });
+  });
+
+  app.post("/publish/queue/:id/finish", (req, res) => {
+    const expected = process.env.TELEGRAM_SYNC_SECRET;
+    if (!expected || req.header("x-anivora-sync-secret") !== expected) return res.status(401).json({ error: "Unauthorized" });
+    const error = req.body?.error ? String(req.body.error) : undefined;
+    return finishPublishJob(req.params.id, error)
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Publish job not found" });
+  });
+
+  app.post("/publish/channel-sync", (req, res) => {
+    const expected = process.env.TELEGRAM_SYNC_SECRET;
+    if (!expected || req.header("x-anivora-sync-secret") !== expected) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    const event = req.body || {};
+    if (!Number.isSafeInteger(event.actorUserId) || event.actorUserId <= 0 ||
+        !Number.isSafeInteger(event.chatId) || !String(event.title || "").trim() ||
+        typeof event.connected !== "boolean") {
+      return res.status(400).json({ error: "Invalid channel event" });
+    }
+    upsertPublishChannel({
+      actorUserId: event.actorUserId,
+      chatId: event.chatId,
+      title: String(event.title).trim().slice(0, 200),
+      username: typeof event.username === "string" ? event.username.replace(/^@/, "").slice(0, 64) : undefined,
+      connected: event.connected,
+      canPostMessages: event.canPostMessages === true,
+      canEditMessages: event.canEditMessages === true,
+      canDeleteMessages: event.canDeleteMessages === true,
+    });
+    return res.json({ ok: true });
   });
 
   app.post("/catalog/sync", (req, res) => {
