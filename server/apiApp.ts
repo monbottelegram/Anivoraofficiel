@@ -5,7 +5,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
-import { findCatalogItem, getCatalog, getCatalogStatus, replaceCatalog, replacePoster } from "./catalog";
+import { findCatalogItem, getCatalog, getCatalogStatus, removeCatalogEpisode, removeCatalogItem, renameCatalogItem, replaceCatalog, replacePoster } from "./catalog";
 import { claimPublishJobs, createPublishJob, finishPublishJob, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, recordPublishReferral, upsertPublishChannel } from "./publishStore";
 
 function adminIds() {
@@ -222,6 +222,28 @@ export function createApiApp(): Express {
     return replacePoster(id, poster)
       ? res.json({ ok: true })
       : res.status(404).json({ error: "Anime not found" });
+  });
+
+  app.post("/catalog/admin/title", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return renameCatalogItem(String(req.body?.id || ""), String(req.body?.title || ""))
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Anime not found or title is empty" });
+  });
+
+  app.post("/catalog/admin/delete", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return removeCatalogItem(String(req.body?.id || ""))
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Anime not found" });
+  });
+
+  app.post("/catalog/admin/episode/delete", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    const episodeId = Number(req.body?.episodeId);
+    return Number.isSafeInteger(episodeId) && removeCatalogEpisode(String(req.body?.id || ""), episodeId)
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Episode not found" });
   });
 
   app.get("/posters/:id", async (req, res) => {

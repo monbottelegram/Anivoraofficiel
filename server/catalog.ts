@@ -133,6 +133,36 @@ export function replacePoster(id: string, poster: string) {
   return true;
 }
 
+export function renameCatalogItem(id: string, title: string) {
+  const item = syncedCatalog.find((entry) => entry.id === id);
+  const clean = title.trim().replace(/\s+/g, " ").slice(0, 180);
+  if (!item || !clean) return false;
+  item.title = clean;
+  persistCatalog();
+  return true;
+}
+
+export function removeCatalogItem(id: string) {
+  const before = syncedCatalog.length;
+  syncedCatalog = syncedCatalog.filter((entry) => entry.id !== id);
+  if (syncedCatalog.length === before) return false;
+  persistCatalog();
+  return true;
+}
+
+export function removeCatalogEpisode(id: string, episodeId: number) {
+  const item = syncedCatalog.find((entry) => entry.id === id);
+  if (!item) return false;
+  const before = item.episodeItems?.length || 0;
+  item.episodeItems = (item.episodeItems || []).filter((episode) => episode.id !== episodeId);
+  item.seasons = item.seasons.map((season) => ({ ...season, episodes: season.episodes.filter((episode) => episode.id !== episodeId) }));
+  if ((item.episodeItems?.length || 0) === before) return false;
+  const normalized = normaliseCatalogItem(item);
+  Object.assign(item, normalized);
+  persistCatalog();
+  return true;
+}
+
 export function findCatalogItem(id: string) {
   return (syncedCatalog.length ? syncedCatalog : demoCatalog).find((item) => item.id === id);
 }
