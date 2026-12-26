@@ -5,8 +5,8 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
-import { findCatalogItem, getCatalog, getCatalogStatus, removeCatalogEpisode, removeCatalogItem, renameCatalogItem, replaceCatalog, replacePoster } from "./catalog";
-import { claimPublishJobs, createPublishJob, finishPublishJob, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, recordPublishReferral, upsertPublishChannel } from "./publishStore";
+import { findCatalogItem, getAdminReports, getCatalog, getCatalogStatus, removeCatalogEpisode, removeCatalogItem, removePoster, renameCatalogItem, replaceCatalog, replacePoster, updateCatalogEpisode } from "./catalog";
+import { claimAccessReferrals, claimPublishJobs, createPublishJob, finishPublishJob, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, recordAccessReferral, recordPublishReferral, upsertPublishChannel } from "./publishStore";
 
 function adminIds() {
   return new Set(
@@ -106,6 +106,22 @@ export function createApiApp(): Express {
     return res.json({ recorded });
   });
 
+  app.post("/access/referrals", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    const match = /^ac_(\d+)_([a-zA-Z0-9_-]{1,32})$/.exec(user.startParam || "");
+    if (!match || !findCatalogItem(match[2])) return res.json({ recorded: false });
+    const ownerUserId = Number(match[1]);
+    const recorded = Number.isSafeInteger(ownerUserId) && ownerUserId > 0 ? recordAccessReferral(ownerUserId, match[2], user.id!) : false;
+    return res.json({ recorded });
+  });
+
+  app.get("/access/referrals/claim", (req, res) => {
+    const expected = process.env.TELEGRAM_SYNC_SECRET;
+    if (!expected || req.header("x-anivora-sync-secret") !== expected) return res.status(401).json({ error: "Unauthorized" });
+    return res.json({ referrals: claimAccessReferrals(100) });
+  });
+
   app.post("/publish/referral-sync", (req, res) => {
     const expected = process.env.TELEGRAM_SYNC_SECRET;
     if (!expected || req.header("x-anivora-sync-secret") !== expected) {
@@ -197,7 +213,7 @@ export function createApiApp(): Express {
     }
 
     const items = Array.isArray(req.body?.items) ? req.body.items : [];
-    const count = replaceCatalog(items);
+    const count = replaceCatalog(items, Array.isArray(req.body?.reports) ? req.body.reports : undefined);
     res.set("Cache-Control", "no-store");
     return res.json({ ok: true, count });
   });
@@ -212,6 +228,11 @@ export function createApiApp(): Express {
       telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
       syncConfigured: Boolean(process.env.TELEGRAM_SYNC_SECRET),
     });
+  });
+
+  app.get("/admin/reports", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return res.json({ reports: getAdminReports() });
   });
 
   app.post("/catalog/admin/poster", (req, res) => {
@@ -231,6 +252,13 @@ export function createApiApp(): Express {
       : res.status(404).json({ error: "Anime not found or title is empty" });
   });
 
+  app.post("/catalog/admin/poster/delete", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return removePoster(String(req.body?.id || ""))
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Anime not found" });
+  });
+
   app.post("/catalog/admin/delete", (req, res) => {
     if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
     return removeCatalogItem(String(req.body?.id || ""))
@@ -242,6 +270,14 @@ export function createApiApp(): Express {
     if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
     const episodeId = Number(req.body?.episodeId);
     return Number.isSafeInteger(episodeId) && removeCatalogEpisode(String(req.body?.id || ""), episodeId)
+      ? res.json({ ok: true })
+      : res.status(404).json({ error: "Episode not found" });
+  });
+
+  app.post("/catalog/admin/episode/update", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    const episodeId = Number(req.body?.episodeId);
+    return Number.isSafeInteger(episodeId) && updateCatalogEpisode(String(req.body?.id || ""), episodeId, String(req.body?.title || ""), typeof req.body?.deepLink === "string" ? req.body.deepLink : undefined)
       ? res.json({ ok: true })
       : res.status(404).json({ error: "Episode not found" });
   });

@@ -72,6 +72,7 @@ type Anime = {
   kind: "Série" | "Film";
   seasons: Season[];
   episodes: number;
+  popularity?: number;
   episodeItems: Episode[];
   versions: string[];
   qualities: string[];
@@ -140,6 +141,7 @@ function normaliseAnime(item: Partial<Anime>, index: number): Anime {
     kind: item.kind === "Film" ? "Film" : "Série",
     seasons,
     episodes: episodeItems.length,
+    popularity: Number(item.popularity) || 0,
     episodeItems,
     versions: Array.from(new Set(item.versions || episodeItems.map((episode) => episode.version))).filter(Boolean),
     qualities: sortQualities(item.qualities || episodeItems.map((episode) => episode.quality)),
@@ -193,6 +195,7 @@ export default function Home() {
   const [showFilters, setShowFilters] = useState(false);
   const [telegramUser, setTelegramUser] = useState<TelegramUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [rotation, setRotation] = useState(0);
 
   useEffect(() => {
     telegramReady();
@@ -207,6 +210,9 @@ export default function Home() {
       if (/^iv_\d+_[a-zA-Z0-9_-]{1,32}$/.test(startParam)) {
         fetch("/api/publish/referrals", { method: "POST", headers: { "x-telegram-init-data": initData } }).catch(() => undefined);
       }
+      if (/^ac_\d+_[a-zA-Z0-9_-]{1,32}$/.test(startParam)) {
+        fetch("/api/access/referrals", { method: "POST", headers: { "x-telegram-init-data": initData } }).catch(() => undefined);
+      }
     }
     let deepLinkHandled = false;
     const loadCatalog = () => fetch("/api/catalog")
@@ -215,7 +221,7 @@ export default function Home() {
         if (!Array.isArray(payload.items) || payload.items.length === 0) return;
         const items: Anime[] = payload.items.map((item: Partial<Anime>, index: number) => normaliseAnime(item, index));
         setCatalog(items);
-        if (!deepLinkHandled && startParam && !startParam.startsWith("iv_")) {
+        if (!deepLinkHandled && startParam && !startParam.startsWith("iv_") && !startParam.startsWith("ac_")) {
           const target = items.find((item) => item.id === startParam);
           if (target) {
             setSelected(target);
@@ -227,7 +233,8 @@ export default function Home() {
       .catch(() => undefined);
     loadCatalog();
     const refreshTimer = window.setInterval(loadCatalog, 30000);
-    return () => window.clearInterval(refreshTimer);
+    const rotationTimer = window.setInterval(() => setRotation((value) => value + 1), 12000);
+    return () => { window.clearInterval(refreshTimer); window.clearInterval(rotationTimer); };
   }, []);
 
   const filtered = useMemo(() => catalog.filter((anime) => {
@@ -272,7 +279,7 @@ export default function Home() {
       </header>
 
       <main className="content-area">
-        {screen === "home" && <HomeView items={catalog} onOpen={openAnime} onCatalog={() => setScreen("catalog")} />}
+        {screen === "home" && <HomeView items={catalog} rotation={rotation} onOpen={openAnime} onCatalog={() => setScreen("catalog")} />}
         {screen === "catalog" && <CatalogView query={query} setQuery={setQuery} filter={filter} setFilter={setFilter} quality={quality} setQuality={setQuality} version={version} setVersion={setVersion} showFilters={showFilters} setShowFilters={setShowFilters} items={filtered} onOpen={openAnime} />}
         {screen === "publish" && <PublishView items={catalog} onBack={goHome} onTelegram={openTelegram} />}
         {screen === "favorites" && <CollectionView title="Mes favoris" subtitle="Tes séries et films enregistrés." items={catalog.filter((item) => favoriteIds.includes(item.id))} onOpen={openAnime} empty="Ajoute un titre à tes favoris depuis sa fiche." />}
@@ -297,14 +304,17 @@ function NavButton({ icon, label, active, onClick }: { icon: ReactNode; label: s
   return <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick}>{icon}<span>{label}</span></button>;
 }
 
-function HomeView({ items, onOpen, onCatalog }: { items: Anime[]; onOpen: (anime: Anime) => void; onCatalog: () => void }) {
+function HomeView({ items, rotation, onOpen, onCatalog }: { items: Anime[]; rotation: number; onOpen: (anime: Anime) => void; onCatalog: () => void }) {
   const withEpisodes = items.filter((item) => item.episodes > 0);
+  const rotating = items.length ? items.slice(rotation % items.length).concat(items.slice(0, rotation % items.length)).slice(0, 8) : items;
+  const popular = [...items].sort((a, b) => (b.popularity || 0) - (a.popularity || 0) || b.episodes - a.episodes).slice(0, 8);
   return <>
     <section className="hero-card" style={{ backgroundImage: `linear-gradient(110deg, rgba(234,246,255,.98), rgba(234,246,255,.68)), url(${items[0]?.poster || FALLBACK_POSTER})` }}>
       <div className="hero-copy"><span className="eyebrow"><Sparkles size={14} /> Catalogue Telegram</span><h1>Ton prochain<br /><em>monde animé.</em></h1><p>Explore les contenus réellement synchronisés depuis ton canal Telegram.</p><button className="primary-button" onClick={onCatalog}><LayoutGrid size={17} /> Explorer le catalogue</button></div>
       <img src={ANIVORA_LOGO} alt="" className="hero-logo" />
     </section>
-    <section className="section-block"><SectionHeading title="Derniers ajouts" action="Tout voir" onClick={onCatalog} /><Rail items={items.slice(0, 8)} onOpen={onOpen} /></section>
+    <section className="section-block"><SectionHeading title="À découvrir" action="Tout voir" onClick={onCatalog} /><Rail items={rotating} onOpen={onOpen} /></section>
+    <section className="section-block"><SectionHeading title="Les plus populaires" action="Explorer" onClick={onCatalog} /><Rail items={popular} onOpen={onOpen} popular /></section>
     <section className="section-block"><SectionHeading title="Séries" action="Explorer" onClick={onCatalog} /><Rail items={items.filter((item) => item.kind === "Série").slice(0, 8)} onOpen={onOpen} /></section>
     <section className="section-block"><SectionHeading title="Films" action="Explorer" onClick={onCatalog} /><Rail items={items.filter((item) => item.kind === "Film").slice(0, 8)} onOpen={onOpen} /></section>
     <section className="section-block"><SectionHeading title="Disponibles maintenant" action="Catalogue" onClick={onCatalog} /><Rail items={withEpisodes.slice(0, 8)} onOpen={onOpen} /></section>
@@ -315,9 +325,9 @@ function SectionHeading({ title, action, onClick }: { title: string; action: str
   return <div className="section-heading"><h2>{title}</h2><button onClick={onClick}>{action} <ChevronRight size={14} /></button></div>;
 }
 
-function Rail({ items, onOpen }: { items: Anime[]; onOpen: (anime: Anime) => void }) {
+function Rail({ items, onOpen, popular = false }: { items: Anime[]; onOpen: (anime: Anime) => void; popular?: boolean }) {
   if (!items.length) return <div className="rail-empty">Aucun contenu synchronisé dans cette section.</div>;
-  return <div className="poster-rail">{items.map((item) => <button className="poster-card" key={item.id} onClick={() => onOpen(item)}><Poster item={item} /><strong>{item.title}</strong><small>{item.kind} · {item.episodes} épisode{item.episodes > 1 ? "s" : ""}</small></button>)}</div>;
+  return <div className="poster-rail">{items.map((item) => <button className="poster-card" key={item.id} onClick={() => onOpen(item)}><Poster item={item} /><strong>{item.title}</strong><small>{popular ? `${item.popularity || 0} vue${item.popularity === 1 ? "" : "s"}` : `${item.kind} · ${item.episodes} épisode${item.episodes > 1 ? "s" : ""}`}</small></button>)}</div>;
 }
 
 function Poster({ item, catalog = false }: { item: Anime; catalog?: boolean }) {
@@ -505,48 +515,103 @@ function ProfileView({ user, followCount, favoriteCount, isAdmin, onBack, onAdmi
 }
 
 function AdminView({ initData, onBack, items, onPosterReplace }: { initData?: string; onBack: () => void; items: Anime[]; onPosterReplace: (id: string, poster: string) => void }) {
+  const [catalogues, setCatalogues] = useState(items);
   const [selectedId, setSelectedId] = useState(items[0]?.id || "");
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState<number | null>(null);
   const [poster, setPoster] = useState("");
   const [title, setTitle] = useState("");
-  const [episodeId, setEpisodeId] = useState("");
+  const [episodeTitle, setEpisodeTitle] = useState("");
+  const [episodeLink, setEpisodeLink] = useState("");
+  const [reports, setReports] = useState<Array<{ id: number; title: string; description: string; created_at: string }>>([]);
   const [status, setStatus] = useState("");
-  const [adminStatus, setAdminStatus] = useState<{ catalogCount: number; episodeCount: number; lastSyncedAt: string | null; telegramConfigured: boolean; syncConfigured: boolean } | null>(null);
+  const [adminStatus, setAdminStatus] = useState<{ catalogCount: number; episodeCount: number; reportCount?: number; lastSyncedAt: string | null; telegramConfigured: boolean; syncConfigured: boolean } | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
-  const loadAdminStatus = async () => {
+  const selected = catalogues.find((item) => item.id === selectedId) || catalogues[0];
+  const selectedEpisode = selected?.episodeItems.find((episode) => episode.id === selectedEpisodeId);
+
+  useEffect(() => {
+    setCatalogues(items);
+    if (!selectedId && items[0]) setSelectedId(items[0].id);
+  }, [items]);
+
+  const headers = { "Content-Type": "application/json", "x-telegram-init-data": initData || "" };
+  const loadAdmin = async () => {
     if (!initData) return;
     setLoadingStatus(true);
     try {
-      const response = await fetch("/api/admin/status", { headers: { "x-telegram-init-data": initData } });
-      if (!response.ok) throw new Error("status");
-      setAdminStatus(await response.json());
-    } catch {
-      setStatus("Impossible de lire l’état du service");
-    } finally {
-      setLoadingStatus(false);
-    }
+      const [statusResponse, reportsResponse] = await Promise.all([
+        fetch("/api/admin/status", { headers }),
+        fetch("/api/admin/reports", { headers }),
+      ]);
+      if (!statusResponse.ok) throw new Error("status");
+      setAdminStatus(await statusResponse.json());
+      if (reportsResponse.ok) setReports((await reportsResponse.json()).reports || []);
+    } catch { setStatus("Impossible de lire l’état administrateur"); }
+    finally { setLoadingStatus(false); }
   };
-  useEffect(() => { loadAdminStatus(); }, [initData]);
-  const savePoster = async () => {
+  useEffect(() => { loadAdmin(); }, [initData]);
+
+  const action = async (url: string, body: Record<string, unknown>, success: string) => {
     setStatus("Enregistrement…");
     try {
-      const response = await fetch("/api/catalog/admin/poster", { method: "POST", headers: { "Content-Type": "application/json", "x-telegram-init-data": initData || "" }, body: JSON.stringify({ id: selectedId, poster: poster.trim() }) });
-      if (!response.ok) throw new Error("unauthorized");
-      onPosterReplace(selectedId, poster.trim());
-      setPoster("");
-      setStatus("Affiche enregistrée");
-    } catch {
-      setStatus("Accès administrateur refusé");
-    }
-  };
-  const selectedItem = items.find((item) => item.id === selectedId);
-  const adminAction = async (url: string, body: Record<string, unknown>, success: string) => {
-    setStatus("Enregistrement…");
-    try {
-      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-telegram-init-data": initData || "" }, body: JSON.stringify(body) });
+      const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
       if (!response.ok) throw new Error("action");
       setStatus(success);
-      loadAdminStatus();
-    } catch { setStatus("Action administrateur refusée ou impossible"); }
+      await loadAdmin();
+      return true;
+    } catch { setStatus("Action administrateur refusée ou impossible"); return false; }
   };
-  return <section className="profile-page"><button className="back-link" onClick={onBack}><ChevronLeft size={17} /> Mon espace</button><div className="page-heading"><div><span className="eyebrow">Accès réservé</span><h1>Administration</h1></div><Shield className="section-icon" /></div><div className="admin-toolbar"><div><span className="eyebrow">Supervision Railway</span><h2>État de la plateforme</h2></div><button className="filter-toggle" onClick={loadAdminStatus} disabled={loadingStatus}><RefreshCw size={16} className={loadingStatus ? "spin" : ""} /> Actualiser</button></div><div className="admin-grid"><div><strong>{adminStatus?.catalogCount ?? items.length}</strong><span>Animés synchronisés</span></div><div><strong>{adminStatus?.episodeCount ?? items.reduce((total, item) => total + item.episodes, 0)}</strong><span>Épisodes indexés</span></div></div><div className="admin-health-list"><div><Server size={17} /><span>Bot Telegram</span><strong className={adminStatus?.telegramConfigured ? "health-ok" : "health-error"}>{adminStatus?.telegramConfigured ? <><CheckCircle2 size={15} /> Configuré</> : "À configurer"}</strong></div><div><RefreshCw size={17} /><span>Synchronisation Mini App</span><strong className={adminStatus?.syncConfigured ? "health-ok" : "health-error"}>{adminStatus?.syncConfigured ? <><CheckCircle2 size={15} /> Active</> : "À configurer"}</strong></div><div><span>Dernière synchronisation</span><strong>{adminStatus?.lastSyncedAt ? new Date(adminStatus.lastSyncedAt).toLocaleString("fr-FR") : "Aucune synchronisation"}</strong></div></div><div className="admin-poster-panel"><div><span className="eyebrow">Catalogue</span><h2>Actions sur le titre</h2><p>Les actions sont réservées à l’administrateur authentifié et sont persistées sur le volume Mini App.</p></div><select value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setTitle(""); setEpisodeId(""); }}>{items.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select><input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Nouveau titre" /><button className="primary-button" disabled={!title.trim() || !selectedId} onClick={() => adminAction("/api/catalog/admin/title", { id: selectedId, title }, "Titre modifié")}>Modifier le titre</button><button className="danger-button" disabled={!selectedId} onClick={() => adminAction("/api/catalog/admin/delete", { id: selectedId }, "Titre supprimé du catalogue")}>Supprimer le titre</button><h2>Remplacer l’affiche</h2><input value={poster} onChange={(event) => setPoster(event.target.value)} placeholder="URL de l’affiche" /><button className="primary-button" disabled={!poster.trim() || !selectedId} onClick={savePoster}>Enregistrer l’affiche</button><h2>Supprimer un épisode</h2><select value={episodeId} onChange={(event) => setEpisodeId(event.target.value)}><option value="">Choisir un épisode</option>{selectedItem?.episodeItems.map((episode) => <option key={episode.id} value={episode.id}>Épisode {episode.number ?? "film"} · {episode.version} · {episode.quality}</option>)}</select><button className="danger-button" disabled={!episodeId || !selectedId} onClick={() => adminAction("/api/catalog/admin/episode/delete", { id: selectedId, episodeId: Number(episodeId) }, "Épisode supprimé du catalogue")}>Supprimer l’épisode</button>{status && <small className="admin-status">{status}</small>}</div></section>;
+  const rename = async () => {
+    if (!selected || !title.trim()) return;
+    if (await action("/api/catalog/admin/title", { id: selected.id, title }, "Catalogue renommé")) {
+      setCatalogues((all) => all.map((item) => item.id === selected.id ? { ...item, title: title.trim() } : item));
+      setTitle("");
+    }
+  };
+  const deleteCatalogue = async () => {
+    if (!selected || !window.confirm(`Supprimer le catalogue « ${selected.title} » et ses épisodes ?`)) return;
+    if (await action("/api/catalog/admin/delete", { id: selected.id }, "Catalogue supprimé")) {
+      setCatalogues((all) => all.filter((item) => item.id !== selected.id));
+      setSelectedId(catalogues.find((item) => item.id !== selected.id)?.id || "");
+    }
+  };
+  const savePoster = async () => {
+    if (!selected || !poster.trim()) return;
+    if (await action("/api/catalog/admin/poster", { id: selected.id, poster }, "Affiche enregistrée")) {
+      onPosterReplace(selected.id, poster.trim());
+      setCatalogues((all) => all.map((item) => item.id === selected.id ? { ...item, poster: poster.trim(), posterSource: "manual" } : item));
+      setPoster("");
+    }
+  };
+  const deletePoster = async () => {
+    if (!selected || !window.confirm("Supprimer l’affiche de ce catalogue ?")) return;
+    if (await action("/api/catalog/admin/poster/delete", { id: selected.id }, "Affiche supprimée")) {
+      setCatalogues((all) => all.map((item) => item.id === selected.id ? { ...item, poster: FALLBACK_POSTER, posterSource: "fallback" } : item));
+    }
+  };
+  const editEpisode = async () => {
+    if (!selected || selectedEpisodeId === null) return;
+    if (await action("/api/catalog/admin/episode/update", { id: selected.id, episodeId: selectedEpisodeId, title: episodeTitle, deepLink: episodeLink }, "Épisode modifié")) {
+      setCatalogues((all) => all.map((item) => item.id === selected.id ? { ...item, episodeItems: item.episodeItems.map((episode) => episode.id === selectedEpisodeId ? { ...episode, title: episodeTitle || episode.title, deepLink: episodeLink || episode.deepLink } : episode) } : item));
+    }
+  };
+  const deleteEpisode = async () => {
+    if (!selected || selectedEpisodeId === null || !window.confirm("Supprimer cet épisode du catalogue ?")) return;
+    if (await action("/api/catalog/admin/episode/delete", { id: selected.id, episodeId: selectedEpisodeId }, "Épisode supprimé")) {
+      setCatalogues((all) => all.map((item) => item.id === selected.id ? { ...item, episodeItems: item.episodeItems.filter((episode) => episode.id !== selectedEpisodeId), episodes: Math.max(0, item.episodes - 1) } : item));
+      setSelectedEpisodeId(null);
+    }
+  };
+
+  return <section className="profile-page admin-page">
+    <button className="back-link" onClick={onBack}><ChevronLeft size={17} /> Mon espace</button>
+    <div className="page-heading"><div><span className="eyebrow">Accès réservé</span><h1>Administration</h1></div><Shield className="section-icon" /></div>
+    <div className="admin-toolbar"><div><span className="eyebrow">Gestion complète</span><h2>Gérer les catalogues</h2></div><button className="filter-toggle" onClick={loadAdmin} disabled={loadingStatus}><RefreshCw size={16} className={loadingStatus ? "spin" : ""} /> Actualiser</button></div>
+    <div className="admin-grid"><div><strong>{adminStatus?.catalogCount ?? catalogues.length}</strong><span>Catalogues</span></div><div><strong>{adminStatus?.episodeCount ?? catalogues.reduce((total, item) => total + item.episodes, 0)}</strong><span>Épisodes</span></div><div><strong>{adminStatus?.reportCount ?? reports.length}</strong><span>Signalements</span></div><div><strong>{catalogues.reduce((total, item) => total + (item.popularity || 0), 0)}</strong><span>Vues épisodes</span></div></div>
+    <div className="admin-health-list"><div><Server size={17} /><span>Bot Telegram</span><strong className={adminStatus?.telegramConfigured ? "health-ok" : "health-error"}>{adminStatus?.telegramConfigured ? <><CheckCircle2 size={15} /> Configuré</> : "À configurer"}</strong></div><div><RefreshCw size={17} /><span>Synchronisation Mini App</span><strong className={adminStatus?.syncConfigured ? "health-ok" : "health-error"}>{adminStatus?.syncConfigured ? <><CheckCircle2 size={15} /> Active</> : "À configurer"}</strong></div></div>
+    <div className="admin-catalog-grid">{catalogues.map((item) => <button className={`admin-catalog-card ${item.id === selectedId ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedId(item.id); setSelectedEpisodeId(null); }}><Poster item={item} catalog /><span><strong>{item.title}</strong><small>{item.kind} · {item.episodes} épisode{item.episodes > 1 ? "s" : ""}</small></span></button>)}</div>
+    {selected && <div className="admin-editor"><div className="admin-editor-heading"><div><span className="eyebrow">Catalogue sélectionné</span><h2>{selected.title}</h2></div><button className="danger-button" onClick={deleteCatalogue}>Supprimer le catalogue</button></div><div className="admin-poster-editor"><div className="admin-large-poster"><Poster item={selected} catalog /></div><div className="admin-editor-fields"><label>Modifier le titre<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={selected.title} /></label><button className="primary-button" disabled={!title.trim()} onClick={rename}>Enregistrer le titre</button><label>Remplacer l’affiche<input value={poster} onChange={(event) => setPoster(event.target.value)} placeholder="URL de la nouvelle affiche" /></label><div className="admin-action-row"><button className="primary-button" disabled={!poster.trim()} onClick={savePoster}>Remplacer</button><button className="danger-button" onClick={deletePoster}>Supprimer l’affiche</button></div></div></div><div className="admin-episodes"><div className="section-heading"><h2>Épisodes du catalogue</h2><span className="muted">Sélectionne un épisode pour le modifier ou le supprimer</span></div>{selected.episodeItems.length === 0 && <p className="publish-status">Aucun épisode dans ce catalogue.</p>}{selected.episodeItems.map((episode) => <button className={`admin-episode-row ${episode.id === selectedEpisodeId ? "selected" : ""}`} key={episode.id} onClick={() => { setSelectedEpisodeId(episode.id); setEpisodeTitle(episode.title); setEpisodeLink(episode.deepLink || ""); }}><span className="episode-number">{String(episode.number ?? "—").padStart(2, "0")}</span><span><strong>{episode.title}</strong><small>{episode.version} · {episode.quality} · {formatDuration(episode.durationSeconds)} · {formatSize(episode.sizeBytes)}</small></span><ChevronRight size={17} /></button>)}{selectedEpisode && <div className="admin-episode-editor"><h3>Épisode {selectedEpisode.number ?? "film"}</h3><label>Titre ou libellé<input value={episodeTitle} onChange={(event) => setEpisodeTitle(event.target.value)} /></label><label>Lien Telegram de remplacement<input value={episodeLink} onChange={(event) => setEpisodeLink(event.target.value)} placeholder="Lien deep link optionnel" /></label><div className="admin-action-row"><button className="primary-button" onClick={editEpisode}>Modifier l’épisode</button><button className="danger-button" onClick={deleteEpisode}>Supprimer l’épisode</button></div></div>}</div></div>}
+    <div className="admin-reports"><div className="section-heading"><h2>Signalements reçus</h2><span className="muted">Messages envoyés par les utilisateurs</span></div>{reports.length === 0 ? <p className="publish-status">Aucun signalement en attente.</p> : reports.map((report) => <article className="admin-report" key={report.id}><strong>{report.title}</strong><small>{new Date(report.created_at).toLocaleString("fr-FR")}</small><p>{report.description}</p></article>)}</div>
+    {status && <p className="admin-status">{status}</p>}
+  </section>;
 }

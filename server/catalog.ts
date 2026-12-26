@@ -36,6 +36,7 @@ export type CatalogItem = {
   synopsis?: string;
   updatedAt?: string;
 };
+export type AdminReport = { id: number; user_id: number; media_id?: number | null; title: string; description: string; created_at: string; resolved?: number };
 
 const demoCatalog: CatalogItem[] = [
   { id: "rezero", title: "Re : Zero", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Série", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
@@ -48,6 +49,7 @@ const demoCatalog: CatalogItem[] = [
 
 let syncedCatalog: CatalogItem[] = [];
 let lastSyncedAt: string | null = null;
+let syncedReports: AdminReport[] = [];
 const catalogStorePath = process.env.CATALOG_STORE_PATH || "./data/catalog.json";
 
 function qualityRank(value: string) {
@@ -78,7 +80,7 @@ function normaliseCatalogItem(item: CatalogItem): CatalogItem {
 function persistCatalog() {
   try {
     mkdirSync(dirname(catalogStorePath), { recursive: true });
-    writeFileSync(catalogStorePath, JSON.stringify({ items: syncedCatalog, lastSyncedAt }, null, 2));
+    writeFileSync(catalogStorePath, JSON.stringify({ items: syncedCatalog, reports: syncedReports, lastSyncedAt }, null, 2));
   } catch (error) {
     console.warn("Catalogue non persistant dans cet environnement:", error instanceof Error ? error.message : error);
   }
@@ -86,9 +88,10 @@ function persistCatalog() {
 
 function loadCatalog() {
   try {
-    const stored = JSON.parse(readFileSync(catalogStorePath, "utf8")) as { items?: CatalogItem[]; lastSyncedAt?: string | null };
+    const stored = JSON.parse(readFileSync(catalogStorePath, "utf8")) as { items?: CatalogItem[]; reports?: AdminReport[]; lastSyncedAt?: string | null };
     if (Array.isArray(stored.items) && stored.items.length > 0) syncedCatalog = stored.items.map(normaliseCatalogItem);
     lastSyncedAt = stored.lastSyncedAt || null;
+    syncedReports = Array.isArray(stored.reports) ? stored.reports : [];
   } catch {
     // Première exécution ou environnement sans volume : le bot remplira le catalogue.
   }
@@ -104,11 +107,12 @@ export function getCatalog() {
   }));
 }
 
-export function replaceCatalog(items: CatalogItem[]) {
+export function replaceCatalog(items: CatalogItem[], reports: AdminReport[] = syncedReports) {
   syncedCatalog = items
     .filter((item) => item.id && item.title && ["Série", "Film"].includes(item.kind))
     .map(normaliseCatalogItem);
   lastSyncedAt = new Date().toISOString();
+  syncedReports = Array.isArray(reports) ? reports : [];
   persistCatalog();
   return syncedCatalog.length;
 }
@@ -120,8 +124,11 @@ export function getCatalogStatus() {
     episodeCount: items.reduce((total, item) => total + item.episodes, 0),
     lastSyncedAt,
     hasTelegramCatalog: syncedCatalog.length > 0,
+    reportCount: syncedReports.filter((report) => !report.resolved).length,
   };
 }
+
+export function getAdminReports() { return syncedReports; }
 
 export function replacePoster(id: string, poster: string) {
   const item = syncedCatalog.find((entry) => entry.id === id);
@@ -129,6 +136,28 @@ export function replacePoster(id: string, poster: string) {
   item.poster = poster;
   item.posterSource = "manual";
   item.posterFileId = undefined;
+  persistCatalog();
+  return true;
+}
+
+export function removePoster(id: string) {
+  const item = syncedCatalog.find((entry) => entry.id === id);
+  if (!item) return false;
+  item.poster = "/fallback-poster.svg";
+  item.posterSource = "fallback";
+  item.posterFileId = undefined;
+  persistCatalog();
+  return true;
+}
+
+export function updateCatalogEpisode(id: string, episodeId: number, title: string, deepLink?: string) {
+  const item = syncedCatalog.find((entry) => entry.id === id);
+  if (!item) return false;
+  const episode = (item.episodeItems || []).find((entry) => entry.id === episodeId);
+  if (!episode) return false;
+  if (title.trim()) episode.title = title.trim().slice(0, 180);
+  if (deepLink !== undefined) episode.deepLink = deepLink.trim() || null;
+  item.seasons = item.seasons.map((season) => ({ ...season, episodes: season.episodes.map((entry) => entry.id === episodeId ? episode : entry) }));
   persistCatalog();
   return true;
 }

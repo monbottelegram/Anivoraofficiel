@@ -16,16 +16,17 @@ export type PublishChannel = {
 
 type ChannelEvent = Omit<PublishChannel, "userIds" | "updatedAt"> & { actorUserId: number };
 type PublishReferral = { ownerUserId: number; animeId: string; invitedUserId: number; createdAt: string };
+export type AccessReferral = { ownerUserId: number; animeId: string; invitedUserId: number; createdAt: string };
 export type PublishJob = { id: string; ownerUserId: number; animeId: string; targetChatId: number; status: "pending" | "processing" | "done" | "failed"; createdAt: string; claimedAt?: string; finishedAt?: string; error?: string };
-type PublishStoreData = { channels: PublishChannel[]; referrals: PublishReferral[]; jobs: PublishJob[] };
+type PublishStoreData = { channels: PublishChannel[]; referrals: PublishReferral[]; accessReferrals: AccessReferral[]; jobs: PublishJob[] };
 const storePath = () => process.env.PUBLISH_CHANNELS_PATH || "./data/publish_channels.json";
 
 function readStore(): PublishStoreData {
   try {
-    const value = JSON.parse(readFileSync(storePath(), "utf8")) as { channels?: PublishChannel[]; referrals?: PublishReferral[]; jobs?: PublishJob[] };
-    return { channels: Array.isArray(value.channels) ? value.channels : [], referrals: Array.isArray(value.referrals) ? value.referrals : [], jobs: Array.isArray(value.jobs) ? value.jobs : [] };
+    const value = JSON.parse(readFileSync(storePath(), "utf8")) as { channels?: PublishChannel[]; referrals?: PublishReferral[]; accessReferrals?: AccessReferral[]; jobs?: PublishJob[] };
+    return { channels: Array.isArray(value.channels) ? value.channels : [], referrals: Array.isArray(value.referrals) ? value.referrals : [], accessReferrals: Array.isArray(value.accessReferrals) ? value.accessReferrals : [], jobs: Array.isArray(value.jobs) ? value.jobs : [] };
   } catch {
-    return { channels: [], referrals: [], jobs: [] };
+    return { channels: [], referrals: [], accessReferrals: [], jobs: [] };
   }
 }
 
@@ -76,6 +77,22 @@ export function recordPublishReferral(ownerUserId: number, animeId: string, invi
 
 export function getPublishReferralCount(ownerUserId: number, animeId: string) {
   return readStore().referrals.filter((referral) => referral.ownerUserId === ownerUserId && referral.animeId === animeId).length;
+}
+
+export function recordAccessReferral(ownerUserId: number, animeId: string, invitedUserId: number) {
+  if (ownerUserId === invitedUserId) return false;
+  const store = readStore();
+  if (store.accessReferrals.some((referral) => referral.ownerUserId === ownerUserId && referral.animeId === animeId && referral.invitedUserId === invitedUserId)) return false;
+  store.accessReferrals.push({ ownerUserId, animeId, invitedUserId, createdAt: new Date().toISOString() });
+  writeStore(store);
+  return true;
+}
+
+export function claimAccessReferrals(limit = 100) {
+  const store = readStore();
+  const claimed = store.accessReferrals.splice(0, limit);
+  if (claimed.length) writeStore(store);
+  return claimed;
 }
 
 export function createPublishJob(ownerUserId: number, animeId: string, targetChatId: number) {
