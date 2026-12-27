@@ -1,138 +1,43 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-export type EpisodeItem = {
-  id: number;
-  number?: number | null;
-  title: string;
-  version: string;
-  quality: string;
-  durationSeconds?: number | null;
-  sizeBytes?: number | null;
-  updatedAt?: string;
-  deepLink?: string | null;
-};
+export type EpisodeItem = { id: number; number?: number | null; title: string; version: string; quality: string; durationSeconds?: number | null; sizeBytes?: number | null; updatedAt?: string; deepLink?: string | null };
+export type SeasonItem = { number: number; versions: string[]; qualities: string[]; episodes: EpisodeItem[] };
+export type CatalogItem = { id: string; title: string; subtitle?: string; kind: "Série" | "Film"; seasons: SeasonItem[]; episodes: number; episodeItems?: EpisodeItem[]; versions: string[]; qualities: string[]; poster?: string; posterFileId?: string; posterSource?: "telegram" | "manual" | "fallback"; synopsis?: string; updatedAt?: string };
 
-export type SeasonItem = {
-  number: number;
-  versions: string[];
-  qualities: string[];
-  episodes: EpisodeItem[];
-};
-
-export type CatalogItem = {
-  id: string;
-  title: string;
-  subtitle?: string;
-  kind: "Série" | "Film";
-  seasons: SeasonItem[];
-  episodes: number;
-  episodeItems?: EpisodeItem[];
-  versions: string[];
-  qualities: string[];
-  poster?: string;
-  posterFileId?: string;
-  posterSource?: "telegram" | "manual" | "fallback";
-  synopsis?: string;
-  updatedAt?: string;
-};
-
-const demoCatalog: CatalogItem[] = [
-  { id: "rezero", title: "Re : Zero", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Série", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-  { id: "jujutsu", title: "Jujutsu Kaisen", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Série", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-  { id: "silent-voice", title: "A Silent Voice", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Film", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-  { id: "demon-slayer", title: "Demon Slayer", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Série", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-  { id: "your-name", title: "Your Name", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Film", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-  { id: "chainsaw", title: "Chainsaw Man", subtitle: "Catalogue Telegram en attente de synchronisation", kind: "Série", seasons: [], episodes: 0, episodeItems: [], versions: [], qualities: [], poster: "/fallback-poster.svg", posterSource: "fallback" },
-];
-
+type CatalogStore = { items?: CatalogItem[]; lastSyncedAt?: string | null; hiddenIds?: string[]; hiddenEpisodeIds?: Record<string, number[]>; titleOverrides?: Record<string, string>; posterOverrides?: Record<string, string> };
+const demoCatalog: CatalogItem[] = [];
 let syncedCatalog: CatalogItem[] = [];
 let lastSyncedAt: string | null = null;
-const catalogStorePath = process.env.CATALOG_STORE_PATH || "./data/catalog.json";
-
-function qualityRank(value: string) {
-  return { "480p": 1, "720p": 2, "1080p": 3 }[value] ?? 9;
-}
-
+let hiddenIds = new Set<string>();
+let hiddenEpisodeIds: Record<string, number[]> = {};
+let titleOverrides: Record<string, string> = {};
+let posterOverrides: Record<string, string> = {};
+const catalogStorePath = () => process.env.CATALOG_STORE_PATH || "./data/catalog.json";
+function qualityRank(value: string) { return ({ "480p": 1, "720p": 2, "1080p": 3 } as Record<string, number>)[value] ?? 9; }
 function normaliseCatalogItem(item: CatalogItem): CatalogItem {
-  const seasons = Array.isArray(item.seasons) ? item.seasons.map((season) => ({
-    ...season,
-    number: Number(season.number),
-    versions: Array.from(new Set(season.versions || [])),
-    qualities: Array.from(new Set(season.qualities || [])).sort((a, b) => qualityRank(a) - qualityRank(b)),
-    episodes: Array.isArray(season.episodes) ? season.episodes : [],
-  })).sort((a, b) => a.number - b.number) : [];
-  const episodeItems = Array.isArray(item.episodeItems) ? item.episodeItems : seasons.flatMap((season) => season.episodes);
-  const versions = Array.from(new Set(item.versions?.length ? item.versions : episodeItems.map((episode) => episode.version))).filter(Boolean);
-  const qualities = Array.from(new Set(item.qualities?.length ? item.qualities : episodeItems.map((episode) => episode.quality).filter((quality) => quality !== "unknown"))).sort((a, b) => qualityRank(a) - qualityRank(b));
-  return {
-    ...item,
-    seasons,
-    episodeItems,
-    episodes: episodeItems.length,
-    versions,
-    qualities,
-  };
+  const seasons = Array.isArray(item.seasons) ? item.seasons.map((season) => ({ ...season, number: Number(season.number), versions: Array.from(new Set(season.versions || [])), qualities: Array.from(new Set(season.qualities || [])).sort((a,b)=>qualityRank(a)-qualityRank(b)), episodes: Array.isArray(season.episodes) ? season.episodes : [] })).sort((a,b)=>a.number-b.number) : [];
+  const episodeItems = Array.isArray(item.episodeItems) ? item.episodeItems : seasons.flatMap((season)=>season.episodes);
+  const exclusions = new Set(hiddenEpisodeIds[item.id] || []);
+  const visibleEpisodes = episodeItems.filter((episode) => !exclusions.has(episode.id));
+  const visibleSeasons = seasons.map((season) => ({ ...season, episodes: season.episodes.filter((episode) => !exclusions.has(episode.id)) })).filter((season) => season.episodes.length > 0);
+  return { ...item, title: titleOverrides[item.id] || item.title, poster: posterOverrides[item.id] || item.poster, posterSource: posterOverrides[item.id] ? "manual" : item.posterSource, seasons: visibleSeasons, episodeItems: visibleEpisodes, episodes: visibleEpisodes.length, versions: Array.from(new Set(visibleEpisodes.map((episode)=>episode.version))).filter(Boolean), qualities: Array.from(new Set(visibleEpisodes.map((episode)=>episode.quality).filter((quality)=>quality!=="unknown"))).sort((a,b)=>qualityRank(a)-qualityRank(b)) };
 }
-
 function persistCatalog() {
-  try {
-    mkdirSync(dirname(catalogStorePath), { recursive: true });
-    writeFileSync(catalogStorePath, JSON.stringify({ items: syncedCatalog, lastSyncedAt }, null, 2));
-  } catch (error) {
-    console.warn("Catalogue non persistant dans cet environnement:", error instanceof Error ? error.message : error);
-  }
+  try { mkdirSync(dirname(catalogStorePath()), { recursive: true }); writeFileSync(catalogStorePath(), JSON.stringify({ items: syncedCatalog, lastSyncedAt, hiddenIds: [...hiddenIds], hiddenEpisodeIds, titleOverrides, posterOverrides }, null, 2)); }
+  catch (error) { console.warn("Catalogue non persistant:", error instanceof Error ? error.message : error); }
 }
-
 function loadCatalog() {
-  try {
-    const stored = JSON.parse(readFileSync(catalogStorePath, "utf8")) as { items?: CatalogItem[]; lastSyncedAt?: string | null };
-    if (Array.isArray(stored.items) && stored.items.length > 0) syncedCatalog = stored.items.map(normaliseCatalogItem);
-    lastSyncedAt = stored.lastSyncedAt || null;
-  } catch {
-    // Première exécution ou environnement sans volume : le bot remplira le catalogue.
-  }
+  try { const stored = JSON.parse(readFileSync(catalogStorePath(), "utf8")) as CatalogStore; if (Array.isArray(stored.items)) syncedCatalog=stored.items; lastSyncedAt=stored.lastSyncedAt||null; hiddenIds=new Set(stored.hiddenIds||[]); hiddenEpisodeIds=stored.hiddenEpisodeIds||{}; titleOverrides=stored.titleOverrides||{}; posterOverrides=stored.posterOverrides||{}; syncedCatalog=syncedCatalog.map(normaliseCatalogItem); }
+  catch { /* Premier démarrage, le bot synchronisera le catalogue. */ }
 }
-
 loadCatalog();
-
-export function getCatalog() {
-  return (syncedCatalog.length ? syncedCatalog : demoCatalog).map((item) => ({
-    ...item,
-    poster: item.poster || (item.posterFileId ? `/api/posters/${encodeURIComponent(item.id)}` : undefined),
-    posterSource: item.posterSource || (item.posterFileId ? "telegram" : "fallback"),
-  }));
-}
-
-export function replaceCatalog(items: CatalogItem[]) {
-  syncedCatalog = items
-    .filter((item) => item.id && item.title && ["Série", "Film"].includes(item.kind))
-    .map(normaliseCatalogItem);
-  lastSyncedAt = new Date().toISOString();
-  persistCatalog();
-  return syncedCatalog.length;
-}
-
-export function getCatalogStatus() {
-  const items = getCatalog();
-  return {
-    catalogCount: items.length,
-    episodeCount: items.reduce((total, item) => total + item.episodes, 0),
-    lastSyncedAt,
-    hasTelegramCatalog: syncedCatalog.length > 0,
-  };
-}
-
-export function replacePoster(id: string, poster: string) {
-  const item = syncedCatalog.find((entry) => entry.id === id);
-  if (!item) return false;
-  item.poster = poster;
-  item.posterSource = "manual";
-  item.posterFileId = undefined;
-  persistCatalog();
-  return true;
-}
-
-export function findCatalogItem(id: string) {
-  return (syncedCatalog.length ? syncedCatalog : demoCatalog).find((item) => item.id === id);
-}
+function visibleItems() { return (syncedCatalog.length ? syncedCatalog : demoCatalog).filter(item=>!hiddenIds.has(item.id)); }
+export function getCatalog() { return visibleItems().map(item=>({ ...item, poster:item.poster||(item.posterFileId?`/api/posters/${encodeURIComponent(item.id)}`:undefined), posterSource:item.posterSource||(item.posterFileId?"telegram":"fallback") })); }
+export function replaceCatalog(items: CatalogItem[]) { syncedCatalog=items.filter(item=>item.id&&item.title&&["Série","Film"].includes(item.kind)).map(normaliseCatalogItem); lastSyncedAt=new Date().toISOString(); persistCatalog(); return visibleItems().length; }
+export function getCatalogStatus() { const items=getCatalog(); return { catalogCount:items.length, episodeCount:items.reduce((total,item)=>total+item.episodes,0), lastSyncedAt, hasTelegramCatalog:syncedCatalog.length>0 }; }
+export function replacePoster(id:string,poster:string) { if(!syncedCatalog.some(entry=>entry.id===id))return false; posterOverrides[id]=poster; syncedCatalog=syncedCatalog.map(item=>item.id===id?{...item,poster,posterSource:"manual",posterFileId:undefined}:item); persistCatalog(); return true; }
+export function renameCatalogItem(id:string,title:string) { const cleaned=title.trim().slice(0,120); if(!cleaned||!syncedCatalog.some(item=>item.id===id))return false; titleOverrides[id]=cleaned; syncedCatalog=syncedCatalog.map(item=>item.id===id?{...item,title:cleaned}:item); persistCatalog(); return true; }
+export function deleteCatalogItem(id:string) { if(!syncedCatalog.some(item=>item.id===id))return false; hiddenIds.add(id); persistCatalog(); return true; }
+export function deleteCatalogEpisode(id:string,episodeId:number) { const item=syncedCatalog.find(entry=>entry.id===id); if(!item||!(item.episodeItems||[]).some(episode=>episode.id===episodeId))return false; hiddenEpisodeIds[id]=[...new Set([...(hiddenEpisodeIds[id]||[]),episodeId])]; syncedCatalog=syncedCatalog.map(normaliseCatalogItem); persistCatalog(); return true; }
+export function findCatalogItem(id:string) { return visibleItems().find(item=>item.id===id); }

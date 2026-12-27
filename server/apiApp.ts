@@ -5,16 +5,17 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { publicPlatformScript } from "./_core/publicConfig";
 import { appRouter } from "./routers";
 import { createContext } from "./_core/context";
-import { findCatalogItem, getCatalog, getCatalogStatus, replaceCatalog, replacePoster } from "./catalog";
-import { claimPublishJobs, createPublishJob, finishPublishJob, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, recordPublishReferral, upsertPublishChannel } from "./publishStore";
+import { deleteCatalogEpisode, deleteCatalogItem, findCatalogItem, getCatalog, getCatalogStatus, renameCatalogItem, replaceCatalog, replacePoster } from "./catalog";
+import { claimPublishJobs, createPublishJob, finishPublishJob, getConnectedChannelCount, getDailyUserStats, getFreePublishCount, getPublishChannelsForUser, getPublishJobsForUser, getPublishReferralCount, getStoredAdminIds, getTotalUserCount, hasPublishedAnime, recordPublishReferral, saveAdminIds, trackDailyUser, upsertPublishChannel } from "./publishStore";
 
 function adminIds() {
-  return new Set(
-    (process.env.TELEGRAM_ADMIN_IDS || "")
+  return new Set([
+    ...(process.env.TELEGRAM_ADMIN_IDS || "")
       .split(",")
       .map((value) => value.trim())
-      .filter(Boolean)
-  );
+      .filter(Boolean),
+    ...getStoredAdminIds().map(String),
+  ]);
 }
 
 function telegramUserFromInitData(initData: string | undefined) {
@@ -49,7 +50,9 @@ function authenticatedAdmin(req: express.Request) {
 }
 
 function authenticatedTelegramUser(req: express.Request) {
-  return telegramUserFromInitData(req.header("x-telegram-init-data"));
+  const user = telegramUserFromInitData(req.header("x-telegram-init-data"));
+  if (user?.id) trackDailyUser(user.id);
+  return user;
 }
 
 /** API routes mounted under /api by the Railway Express server. */
@@ -74,13 +77,19 @@ export function createApiApp(): Express {
     return res.json({ botUsername: (process.env.TELEGRAM_BOT_USERNAME || "").trim().replace(/^@/, "") });
   });
 
+  app.post("/analytics/visit", (req, res) => {
+    const user = authenticatedTelegramUser(req);
+    if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
+    return res.json({ ok: true });
+  });
+
   app.get("/publish/referrals", (req, res) => {
     const user = authenticatedTelegramUser(req);
     if (!user) return res.status(401).json({ error: "Valid Telegram Mini App data required" });
     const animeId = String(req.query.animeId || "");
     if (!findCatalogItem(animeId)) return res.status(404).json({ error: "Anime not found" });
     const botUsername = (process.env.TELEGRAM_BOT_USERNAME || "").trim().replace(/^@/, "");
-    const miniAppShortName = (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "").trim().replace(/^\/+/, "");
+    const miniAppShortName = (process.env.TELEGRAM_MINI_APP_SHORT_NAME || "myapp").trim().replace(/^\/+/, "");
     const startParam = `iv_${user.id}_${animeId}`;
     res.set("Cache-Control", "no-store");
     return res.json({
@@ -137,8 +146,11 @@ export function createApiApp(): Express {
     const channel = getPublishChannelsForUser(user.id!).find((entry) => entry.chatId === targetChatId);
     if (!channel || !channel.connected) return res.status(403).json({ error: "Channel is not connected to this Telegram user" });
     if (!channel.canPostMessages || !channel.canEditMessages || !channel.canDeleteMessages) return res.status(403).json({ error: "Bot is missing required channel permissions" });
+    const alreadyPublished = hasPublishedAnime(user.id!, targetChatId, animeId);
+    const freePublicationsUsed = getFreePublishCount(user.id!, targetChatId);
+    const isFree = alreadyPublished || freePublicationsUsed < 3;
     const referralCount = getPublishReferralCount(user.id!, animeId);
-    if (referralCount < 3) return res.status(403).json({ error: "Three unique invitations are required", referralCount, required: 3 });
+    if (!isFree && referralCount < 3) return res.status(403).json({ error: "Pour continuer à publier dans ce canal, invite trois personnes avec ton lien personnel.", referralCount, required: 3, freePublicationsUsed });
     const job = createPublishJob(user.id!, animeId, targetChatId);
     res.set("Cache-Control", "no-store");
     return res.status(202).json({ job: { id: job.id, status: job.status, createdAt: job.createdAt } });
@@ -209,6 +221,10 @@ export function createApiApp(): Express {
       isAdmin: true,
       userId: user.id,
       ...getCatalogStatus(),
+      connectedChannelCount: getConnectedChannelCount(),
+      totalUserCount: getTotalUserCount(),
+      dailyUsers: getDailyUserStats(30),
+      adminIds: [...adminIds()].map(Number).filter(Number.isSafeInteger),
       telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
       syncConfigured: Boolean(process.env.TELEGRAM_SYNC_SECRET),
     });
@@ -222,6 +238,32 @@ export function createApiApp(): Express {
     return replacePoster(id, poster)
       ? res.json({ ok: true })
       : res.status(404).json({ error: "Anime not found" });
+  });
+
+  app.post("/admin/admin-ids", (req, res) => {
+    const user = authenticatedAdmin(req);
+    if (!user) return res.status(403).json({ error: "Administrator access required" });
+    const values = Array.isArray(req.body?.ids) ? req.body.ids : String(req.body?.ids || "").split(",");
+    const ids: number[] = Array.from(new Set<number>(values.map((value: unknown) => Number(String(value).trim())).filter((value: number) => Number.isSafeInteger(value) && value > 0)));
+    if (!ids.includes(user.id!)) return res.status(400).json({ error: "La liste doit conserver au moins l’administrateur actuellement connecté." });
+    return res.json({ adminIds: saveAdminIds(ids) });
+  });
+
+  app.post("/catalog/admin/delete", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return deleteCatalogItem(String(req.body?.id || "")) ? res.json({ ok: true }) : res.status(404).json({ error: "Anime not found" });
+  });
+
+  app.post("/catalog/admin/rename", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    return renameCatalogItem(String(req.body?.id || ""), String(req.body?.title || "")) ? res.json({ ok: true }) : res.status(400).json({ error: "Anime introuvable ou titre vide" });
+  });
+
+  app.post("/catalog/admin/delete-episode", (req, res) => {
+    if (!authenticatedAdmin(req)) return res.status(403).json({ error: "Administrator access required" });
+    const episodeId = Number(req.body?.episodeId);
+    if (!Number.isSafeInteger(episodeId) || episodeId <= 0) return res.status(400).json({ error: "Invalid episode id" });
+    return deleteCatalogEpisode(String(req.body?.id || ""), episodeId) ? res.json({ ok: true }) : res.status(404).json({ error: "Episode not found" });
   });
 
   app.get("/posters/:id", async (req, res) => {

@@ -1,118 +1,27 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-
-export type PublishChannel = {
-  chatId: number;
-  title: string;
-  username?: string;
-  userIds: number[];
-  connected: boolean;
-  canPostMessages: boolean;
-  canEditMessages: boolean;
-  canDeleteMessages: boolean;
-  updatedAt: string;
-};
-
-type ChannelEvent = Omit<PublishChannel, "userIds" | "updatedAt"> & { actorUserId: number };
-type PublishReferral = { ownerUserId: number; animeId: string; invitedUserId: number; createdAt: string };
-export type PublishJob = { id: string; ownerUserId: number; animeId: string; targetChatId: number; status: "pending" | "processing" | "done" | "failed"; createdAt: string; claimedAt?: string; finishedAt?: string; error?: string };
-type PublishStoreData = { channels: PublishChannel[]; referrals: PublishReferral[]; jobs: PublishJob[] };
-const storePath = () => process.env.PUBLISH_CHANNELS_PATH || "./data/publish_channels.json";
-
-function readStore(): PublishStoreData {
-  try {
-    const value = JSON.parse(readFileSync(storePath(), "utf8")) as { channels?: PublishChannel[]; referrals?: PublishReferral[]; jobs?: PublishJob[] };
-    return { channels: Array.isArray(value.channels) ? value.channels : [], referrals: Array.isArray(value.referrals) ? value.referrals : [], jobs: Array.isArray(value.jobs) ? value.jobs : [] };
-  } catch {
-    return { channels: [], referrals: [], jobs: [] };
-  }
-}
-
-function writeStore(value: PublishStoreData) {
-  const path = storePath();
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(value, null, 2));
-}
-
-export function upsertPublishChannel(event: ChannelEvent) {
-  const store = readStore();
-  const channels = store.channels;
-  const existing = channels.find((channel) => channel.chatId === event.chatId);
-  const userIds = new Set(existing?.userIds || []);
-  if (event.connected) userIds.add(event.actorUserId);
-  const next: PublishChannel = {
-    chatId: event.chatId,
-    title: event.title,
-    username: event.username,
-    userIds: [...userIds],
-    connected: event.connected,
-    canPostMessages: event.canPostMessages,
-    canEditMessages: event.canEditMessages,
-    canDeleteMessages: event.canDeleteMessages,
-    updatedAt: new Date().toISOString(),
-  };
-  writeStore({ ...store, channels: existing
-    ? channels.map((channel) => channel.chatId === event.chatId ? next : channel)
-    : [...channels, next] });
-}
-
-export function getPublishChannelsForUser(userId: number) {
-  return readStore().channels
-    .filter((channel) => channel.userIds.includes(userId))
-    .map(({ userIds: _userIds, ...channel }) => channel)
-    .sort((a, b) => a.title.localeCompare(b.title, "fr"));
-}
-
-export function recordPublishReferral(ownerUserId: number, animeId: string, invitedUserId: number) {
-  if (ownerUserId === invitedUserId) return false;
-  const store = readStore();
-  const duplicate = store.referrals.some((referral) => referral.ownerUserId === ownerUserId && referral.animeId === animeId && referral.invitedUserId === invitedUserId);
-  if (duplicate) return false;
-  store.referrals.push({ ownerUserId, animeId, invitedUserId, createdAt: new Date().toISOString() });
-  writeStore(store);
-  return true;
-}
-
-export function getPublishReferralCount(ownerUserId: number, animeId: string) {
-  return readStore().referrals.filter((referral) => referral.ownerUserId === ownerUserId && referral.animeId === animeId).length;
-}
-
-export function createPublishJob(ownerUserId: number, animeId: string, targetChatId: number) {
-  const store = readStore();
-  const existing = store.jobs.find((job) => job.ownerUserId === ownerUserId && job.animeId === animeId && job.targetChatId === targetChatId && (job.status === "pending" || job.status === "processing"));
-  if (existing) return existing;
-  const job: PublishJob = { id: randomUUID(), ownerUserId, animeId, targetChatId, status: "pending", createdAt: new Date().toISOString() };
-  store.jobs.push(job);
-  writeStore(store);
-  return job;
-}
-
-export function getPublishJobsForUser(ownerUserId: number) {
-  return readStore().jobs.filter((job) => job.ownerUserId === ownerUserId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 20);
-}
-
-export function claimPublishJobs(limit = 5) {
-  const store = readStore();
-  const staleBefore = Date.now() - 5 * 60 * 1000;
-  const claimable = store.jobs.filter((job) => job.status === "pending" || (job.status === "processing" && Date.parse(job.claimedAt || "") < staleBefore)).slice(0, limit);
-  const now = new Date().toISOString();
-  for (const job of claimable) {
-    job.status = "processing";
-    job.claimedAt = now;
-  }
-  if (claimable.length) writeStore(store);
-  return claimable;
-}
-
-export function finishPublishJob(id: string, error?: string) {
-  const store = readStore();
-  const job = store.jobs.find((entry) => entry.id === id);
-  if (!job) return false;
-  job.status = error ? "failed" : "done";
-  job.error = error ? error.slice(0, 500) : undefined;
-  job.finishedAt = new Date().toISOString();
-  job.claimedAt = undefined;
-  writeStore(store);
-  return true;
-}
+export type PublishChannel={chatId:number;title:string;username?:string;userIds:number[];connected:boolean;canPostMessages:boolean;canEditMessages:boolean;canDeleteMessages:boolean;updatedAt:string};
+type ChannelEvent=Omit<PublishChannel,"userIds"|"updatedAt">&{actorUserId:number};
+type PublishReferral={ownerUserId:number;animeId:string;invitedUserId:number;createdAt:string};
+export type PublishJob={id:string;ownerUserId:number;animeId:string;targetChatId:number;status:"pending"|"processing"|"done"|"failed";createdAt:string;claimedAt?:string;finishedAt?:string;error?:string};
+type PublishStoreData={channels:PublishChannel[];referrals:PublishReferral[];jobs:PublishJob[];dailyUsers?:Record<string,number[]>;totalUsers?:number[];adminIds?:number[]};
+const storePath=()=>process.env.PUBLISH_CHANNELS_PATH||"./data/publish_channels.json";
+function readStore():PublishStoreData{try{const value=JSON.parse(readFileSync(storePath(),"utf8")) as Partial<PublishStoreData>;return{channels:Array.isArray(value.channels)?value.channels:[],referrals:Array.isArray(value.referrals)?value.referrals:[],jobs:Array.isArray(value.jobs)?value.jobs:[],dailyUsers:value.dailyUsers||{},adminIds:Array.isArray(value.adminIds)?value.adminIds:[]}}catch{return{channels:[],referrals:[],jobs:[],dailyUsers:{},adminIds:[]}}}
+function writeStore(value:PublishStoreData){const path=storePath();mkdirSync(dirname(path),{recursive:true});const temp=`${path}.${process.pid}.tmp`;writeFileSync(temp,JSON.stringify(value,null,2));renameSync(temp,path)}
+export function getStoredAdminIds(){return readStore().adminIds||[]}
+export function saveAdminIds(ids:number[]){const store=readStore();store.adminIds=[...new Set(ids.filter(id=>Number.isSafeInteger(id)&&id>0))];writeStore(store);return store.adminIds}
+export function upsertPublishChannel(event:ChannelEvent){const store=readStore(),existing=store.channels.find(channel=>channel.chatId===event.chatId),userIds=new Set(existing?.userIds||[]);if(event.connected)userIds.add(event.actorUserId);const next:PublishChannel={chatId:event.chatId,title:event.title,username:event.username,userIds:[...userIds],connected:event.connected,canPostMessages:event.canPostMessages,canEditMessages:event.canEditMessages,canDeleteMessages:event.canDeleteMessages,updatedAt:new Date().toISOString()};writeStore({...store,channels:existing?store.channels.map(channel=>channel.chatId===event.chatId?next:channel):[...store.channels,next]})}
+export function getPublishChannelsForUser(userId:number){return readStore().channels.filter(channel=>channel.userIds.includes(userId)&&channel.connected).map(({userIds:_userIds,...channel})=>channel).sort((a,b)=>a.title.localeCompare(b.title,"fr"))}
+export function getConnectedChannelCount(){return readStore().channels.filter(channel=>channel.connected).length}
+export function trackDailyUser(userId:number){if(!Number.isSafeInteger(userId)||userId<=0)return;const store=readStore(),day=new Date().toISOString().slice(0,10),ids=new Set(store.dailyUsers?.[day]||[]),total=new Set(store.totalUsers||Object.values(store.dailyUsers||{}).flat());const isNewToday=!ids.has(userId),isNewTotal=!total.has(userId);if(!isNewToday&&!isNewTotal)return;ids.add(userId);total.add(userId);store.dailyUsers={...(store.dailyUsers||{}),[day]:[...ids]};store.totalUsers=[...total];const cutoff=new Date(Date.now()-90*86400000).toISOString().slice(0,10);for(const key of Object.keys(store.dailyUsers))if(key<cutoff)delete store.dailyUsers[key];writeStore(store)}
+export function getTotalUserCount(){const store=readStore();return new Set(store.totalUsers||Object.values(store.dailyUsers||{}).flat()).size}
+export function getDailyUserStats(days=30){const store=readStore(),result=[];for(let offset=days-1;offset>=0;offset--){const date=new Date();date.setUTCDate(date.getUTCDate()-offset);const key=date.toISOString().slice(0,10);result.push({date:key,users:store.dailyUsers?.[key]?.length||0})}return result}
+export function recordPublishReferral(ownerUserId:number,animeId:string,invitedUserId:number){if(ownerUserId===invitedUserId)return false;const store=readStore();if(store.referrals.some(referral=>referral.ownerUserId===ownerUserId&&referral.animeId===animeId&&referral.invitedUserId===invitedUserId))return false;store.referrals.push({ownerUserId,animeId,invitedUserId,createdAt:new Date().toISOString()});writeStore(store);return true}
+export function getPublishReferralCount(ownerUserId:number,animeId:string){return readStore().referrals.filter(referral=>referral.ownerUserId===ownerUserId&&referral.animeId===animeId).length}
+export function getFreePublishCount(ownerUserId:number,targetChatId:number){return new Set(readStore().jobs.filter(job=>job.ownerUserId===ownerUserId&&job.targetChatId===targetChatId&&job.status==="done").map(job=>job.animeId)).size}
+export function hasPublishedAnime(ownerUserId:number,targetChatId:number,animeId:string){return readStore().jobs.some(job=>job.ownerUserId===ownerUserId&&job.targetChatId===targetChatId&&job.animeId===animeId&&job.status==="done")}
+export function createPublishJob(ownerUserId:number,animeId:string,targetChatId:number){const store=readStore(),existing=store.jobs.find(job=>job.ownerUserId===ownerUserId&&job.animeId===animeId&&job.targetChatId===targetChatId&&(job.status==="pending"||job.status==="processing"));if(existing)return existing;const job:PublishJob={id:randomUUID(),ownerUserId,animeId,targetChatId,status:"pending",createdAt:new Date().toISOString()};store.jobs.push(job);writeStore(store);return job}
+export function getPublishJobsForUser(ownerUserId:number){return readStore().jobs.filter(job=>job.ownerUserId===ownerUserId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,20)}
+export function claimPublishJobs(limit=5){const store=readStore(),staleBefore=Date.now()-5*60*1000,claimable=store.jobs.filter(job=>job.status==="pending"||(job.status==="processing"&&Date.parse(job.claimedAt||"")<staleBefore)).slice(0,limit),now=new Date().toISOString();for(const job of claimable){job.status="processing";job.claimedAt=now}if(claimable.length)writeStore(store);return claimable}
+export function finishPublishJob(id:string,error?:string){const store=readStore(),job=store.jobs.find(entry=>entry.id===id);if(!job)return false;job.status=error?"failed":"done";job.error=error?error.slice(0,500):undefined;job.finishedAt=new Date().toISOString();job.claimedAt=undefined;writeStore(store);return true}
